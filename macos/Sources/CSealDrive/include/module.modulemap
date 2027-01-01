@@ -1,0 +1,5 @@
+module CSealDrive {
+    header "sealdrive.h"
+    link "sealdrive_ffi"
+    export *
+}

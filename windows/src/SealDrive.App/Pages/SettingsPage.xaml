@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="SealDrive.App.Pages.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <StackPanel Padding="24" Spacing="12" MaxWidth="720" HorizontalAlignment="Left">
+            <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
+            <TextBlock Text="Startup" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0" />
+            <ToggleSwitch x:Name="StartAtLogin" Header="Start SealDrive when I sign in (minimized)" Toggled="OnChanged" />
+            <TextBlock Text="Auto-lock" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0" />
+            <ToggleSwitch x:Name="LockOnSessionLock" Header="Lock vaults when Windows is locked or I sign out" Toggled="OnChanged" />
+            <ToggleSwitch x:Name="LockOnSleep" Header="Lock vaults when the PC goes to sleep" Toggled="OnChanged" />
+            <NumberBox x:Name="IdleMinutes" Header="Lock vaults after this many minutes without activity (0 = never)" Minimum="0" Maximum="1440" SpinButtonPlacementMode="Compact" HorizontalAlignment="Left" ValueChanged="OnIdleChanged" />
+            <TextBlock Text="Maintenance" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0" />
+            <ToggleSwitch x:Name="Maintenance" Header="Clean up unlocked vaults in the background (on AC power, once a day)" Toggled="OnChanged" />
+            <TextBlock Text="About" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0" />
+            <TextBlock x:Name="About" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

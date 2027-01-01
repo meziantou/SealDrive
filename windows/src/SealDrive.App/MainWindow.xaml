@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="SealDrive.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="SealDrive">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+    <NavigationView
+        x:Name="Nav"
+        IsBackButtonVisible="Auto"
+        IsBackEnabled="{x:Bind ContentFrame.CanGoBack, Mode=OneWay}"
+        BackRequested="OnBackRequested"
+        ItemInvoked="OnItemInvoked"
+        SelectionChanged="OnSelectionChanged"
+        PaneDisplayMode="Left"
+        IsPaneToggleButtonVisible="True">
+        <NavigationView.MenuItems>
+            <NavigationViewItem x:Name="VaultsItem" Content="Vaults" Tag="vaults" Icon="Library" />
+        </NavigationView.MenuItems>
+        <NavigationView.FooterMenuItems>
+            <NavigationViewItem x:Name="LockAllItem" Content="Lock all" SelectsOnInvoked="False">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE72E;" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+            <NavigationViewItem x:Name="QuitItem" Content="Quit" SelectsOnInvoked="False" ToolTipService.ToolTip="Lock all vaults and quit">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE7E8;" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+        </NavigationView.FooterMenuItems>
+        <Frame x:Name="ContentFrame" Navigated="OnNavigated" />
+    </NavigationView>
+</Window>

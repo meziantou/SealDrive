@@ -1,0 +1,53 @@
+# Dependency policy, checked with `cargo deny check` (https://embarkstudios.github.io/cargo-deny/).
+
+[graph]
+# Check the dependencies of every target the project builds: macOS and Linux (CLI, macOS app), Windows (Windows
+# app) and the browser.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "wasm32-unknown-unknown",
+]
+all-features = true
+
+[advisories]
+# Fail on any RustSec advisory (vulnerable, unmaintained, unsound or yanked crate) unless listed in `ignore` with a reason.
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Licences compatible with distributing SealDrive under MIT.
+# Add a licence here only after checking it is permissive (no copyleft): it then applies to every dependency.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+    # minicbor: permissive, OSI approved.
+    "BlueOak-1.0.0",
+]
+confidence-threshold = 0.9
+# Licences allowed for one crate only.
+exceptions = [
+    # Permissive. Covers zstd's decoders of old formats, which are not compiled (`legacy` feature off).
+    { crate = "zstd-sys", allow = ["BSD-2-Clause"] },
+]
+
+[bans]
+# Two versions of one crate are allowed but reported (today: `syn` 2 and 3 from proc macros).
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io: no git dependencies or other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

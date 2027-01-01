@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- .NET wrapper over the Rust core's C ABI (crates/sealdrive-ffi). No Windows dependency: its tests run on
+       every OS the core builds on. -->
+  <PropertyGroup>
+    <!-- Receive the app's runtime identifier (win-x64, win-arm64), so the matching native core is copied. -->
+    <IsRidAgnostic>false</IsRidAgnostic>
+    <TargetFramework>net10.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Copied next to every project that references this one. -->
+    <None Include="$(SealDriveNativeDir)sealdrive_ffi.dll" Condition="Exists('$(SealDriveNativeDir)sealdrive_ffi.dll')" CopyToOutputDirectory="PreserveNewest" Link="sealdrive_ffi.dll" Visible="false" />
+    <None Include="$(SealDriveNativeDir)libsealdrive_ffi.dylib" Condition="Exists('$(SealDriveNativeDir)libsealdrive_ffi.dylib')" CopyToOutputDirectory="PreserveNewest" Link="libsealdrive_ffi.dylib" Visible="false" />
+    <None Include="$(SealDriveNativeDir)libsealdrive_ffi.so" Condition="Exists('$(SealDriveNativeDir)libsealdrive_ffi.so')" CopyToOutputDirectory="PreserveNewest" Link="libsealdrive_ffi.so" Visible="false" />
+  </ItemGroup>
+</Project>

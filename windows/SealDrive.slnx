@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SealDrive.App/SealDrive.App.csproj" />
+    <Project Path="src/SealDrive.Kit/SealDrive.Kit.csproj" />
+    <Project Path="src/SealDrive.Windows/SealDrive.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SealDrive.Kit.Tests/SealDrive.Kit.Tests.csproj" />
+    <Project Path="tests/SealDrive.Windows.Tests/SealDrive.Windows.Tests.csproj" />
+  </Folder>
+</Solution>

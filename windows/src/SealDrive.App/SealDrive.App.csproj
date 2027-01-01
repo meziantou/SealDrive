@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Windows app (WinUI 3, unpackaged). Builds on Windows only: the XAML compiler is a Windows tool. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RootNamespace>SealDrive.App</RootNamespace>
+    <AssemblyName>SealDrive</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\SealDrive.ico</ApplicationIcon>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Unpackaged, with the Windows App SDK runtime in the app folder: copy the folder and run. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <!-- Program.Main keeps a single instance (the second launch shows the first one's window). -->
+    <!-- UI code must continue on the UI thread after await. -->
+    <NoWarn>$(NoWarn);CA2007</NoWarn>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SealDrive.Windows/SealDrive.Windows.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Win32.SystemEvents" Version="11.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Assets\SealDrive.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

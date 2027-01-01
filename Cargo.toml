@@ -1,0 +1,129 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/meziantou/SealDrive"
+
+# Lints for every crate (each crate opts in with `[lints] workspace = true`). `scripts/check.sh` runs clippy with
+# `-D warnings`, so every warning below fails the check.
+#
+# To keep code that a lint flags, put `#[expect(clippy::lint_name, reason = "why it is correct")]` on the smallest
+# item: `#[allow]` is rejected (`allow_attributes`), and an `expect` that no longer matches anything is reported, so
+# exceptions cannot outlive the code they cover.
+[workspace.lints.rust]
+# Only the FFI crate may use `unsafe`; it allows it explicitly. The other crates also `#![forbid(unsafe_code)]`.
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+# Identifiers that look like others ("Trojan Source" homoglyphs).
+non_ascii_idents = "deny"
+# Allow-by-default compiler lints that catch mistakes or dead code.
+rust_2018_idioms = { level = "warn", priority = -1 }
+keyword_idents = { level = "warn", priority = -1 }
+ffi_unwind_calls = "warn"
+meta_variable_misuse = "warn"
+redundant_imports = "warn"
+redundant_lifetimes = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unit_bindings = "warn"
+unnameable_types = "warn"
+unreachable_pub = "warn"
+unused_import_braces = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+unused_qualifications = "warn"
+# Not enabled on purpose: `missing_debug_implementations` and `missing_copy_implementations` would push `Debug`
+# (printable) and `Copy` (copied without being erased) onto key types.
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -2 }
+correctness = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+# Group lints turned off: duplicate dependency versions are reported by cargo-deny (`deny.toml`); `redundant_pub_crate`
+# contradicts `unreachable_pub` above; `assert_is_empty`, `option_if_let_else` and `significant_drop_tightening` suggest
+# less readable code (`assert_eq!(v, [] as [T; 0])`, `map_or_else` chains, `drop(guard)` calls in already scoped
+# blocks); the others are documentation and code-size preferences, not defects.
+multiple_crate_versions = "allow"
+redundant_pub_crate = "allow"
+assert_is_empty = "allow"
+option_if_let_else = "allow"
+significant_drop_tightening = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+too_many_lines = "allow"
+
+# Restriction lints (off by default in clippy), chosen for security-sensitive code.
+# Lint suppressions must be `#[expect(..., reason = "...")]`.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+# Panics: a malformed object from storage, a request to the server or a call through the C ABI must return an error,
+# not crash the process. Test code may panic (see `clippy.toml`).
+unwrap_used = "deny" # clap derives allow the restriction group in generated code, which `forbid` rejects.
+expect_used = "warn"
+panic = "warn"
+unreachable = "warn"
+todo = "warn"
+unimplemented = "warn"
+get_unwrap = "warn"
+unwrap_in_result = "warn"
+panic_in_result_fn = "warn"
+indexing_slicing = "warn"
+string_slice = "warn"
+exit = "warn"
+# Integer overflow (release builds also check it at run time, see `overflow-checks` below).
+arithmetic_side_effects = "warn"
+# `unsafe` code.
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+unnecessary_safety_comment = "warn"
+unnecessary_safety_doc = "warn"
+fn_to_numeric_cast_any = "warn"
+# Leftovers and output that may leak data.
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+# Secrets must be dropped (and erased), not leaked.
+mem_forget = "warn"
+# Other likely bugs.
+as_underscore = "warn"
+cfg_not_test = "warn"
+empty_drop = "warn"
+float_cmp_const = "warn"
+host_endian_bytes = "warn"
+infinite_loop = "warn"
+large_include_file = "warn"
+lossy_float_literal = "warn"
+mixed_read_write_in_expression = "warn"
+mutex_atomic = "warn"
+non_zero_suggestions = "warn"
+precedence_bits = "warn"
+rc_mutex = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+same_name_method = "warn"
+suspicious_xor_used_as_pow = "warn"
+try_err = "warn"
+unused_result_ok = "warn"
+verbose_file_reads = "warn"
+
+[workspace.lints.rustdoc]
+unescaped_backticks = "warn"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+# Integer overflow panics (and the C ABI turns the panic into an error) instead of silently wrapping around.
+overflow-checks = true
+
+# For the checks and the tests of the apps: `target/release` then only has builds without the features of the tests.
+[profile.checks]
+inherits = "release"

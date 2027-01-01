@@ -1,0 +1,5 @@
+[*.cs]
+# Random test inputs, with a fixed seed.
+dotnet_diagnostic.CA5394.severity = none
+# HTTP contents and responses: nothing to release that matters in a test.
+dotnet_diagnostic.CA2000.severity = none

@@ -1,0 +1,10 @@
+# Clippy settings; the lints themselves are chosen in the root `Cargo.toml` (`[workspace.lints.clippy]`).
+
+# `unwrap()` is forbidden even in tests. Tests may use `expect()` for a diagnostic on failure, or panic:
+# there, a panic is a failed test. Helpers in `tests/` folders are not covered by the test allowances.
+allow-unwrap-in-tests = false
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true

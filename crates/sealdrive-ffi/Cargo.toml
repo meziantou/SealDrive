@@ -1,0 +1,32 @@
+[package]
+name = "sealdrive-ffi"
+description = "C ABI over sealdrive-core for the native apps (macOS static library, Windows DLL)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# staticlib: linked into the macOS app; cdylib: sealdrive_ffi.dll for the Windows app.
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# The `compression.level` setting of vaults. Turned off for Miri, which cannot run C code.
+default = ["native-zstd"]
+native-zstd = ["sealdrive-core/native-zstd"]
+# For the tests of the apps only: see `sealdrive_core::insecure_tests`.
+insecure-tests = ["sealdrive-core/insecure-tests"]
+
+[dependencies]
+sealdrive-core = { path = "../sealdrive-core" }
+serde = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util"] }
+zeroize = "1"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+sealdrive-core = { path = "../sealdrive-core", features = ["insecure-tests"] }
+tempfile = "3.27.0"

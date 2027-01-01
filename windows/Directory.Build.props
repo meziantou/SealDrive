@@ -1,0 +1,23 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <Authors>SealDrive contributors</Authors>
+    <Product>SealDrive</Product>
+    <Version>1.0.0</Version>
+    <RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</RepoRoot>
+    <!-- The Rust core (sealdrive-ffi) built by build-core.ps1 / build-core.sh. For the tests, both take an option that
+         puts it in another folder: dotnet test -p:CoreProfile=checks. -->
+    <CoreProfile Condition="'$(CoreProfile)' == ''">release</CoreProfile>
+    <SealDriveNativeDir Condition="'$(SealDriveNativeDir)' == '' and '$(RuntimeIdentifier)' == 'win-x64'">$(RepoRoot)target/x86_64-pc-windows-msvc/$(CoreProfile)/</SealDriveNativeDir>
+    <SealDriveNativeDir Condition="'$(SealDriveNativeDir)' == '' and '$(RuntimeIdentifier)' == 'win-arm64'">$(RepoRoot)target/aarch64-pc-windows-msvc/$(CoreProfile)/</SealDriveNativeDir>
+    <!-- No runtime identifier on Windows: the build for this machine's architecture. -->
+    <SealDriveNativeDir Condition="'$(SealDriveNativeDir)' == '' and $([MSBuild]::IsOSPlatform('Windows')) and '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">$(RepoRoot)target/aarch64-pc-windows-msvc/$(CoreProfile)/</SealDriveNativeDir>
+    <SealDriveNativeDir Condition="'$(SealDriveNativeDir)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">$(RepoRoot)target/x86_64-pc-windows-msvc/$(CoreProfile)/</SealDriveNativeDir>
+    <SealDriveNativeDir Condition="'$(SealDriveNativeDir)' == ''">$(RepoRoot)target/$(CoreProfile)/</SealDriveNativeDir>
+  </PropertyGroup>
+</Project>

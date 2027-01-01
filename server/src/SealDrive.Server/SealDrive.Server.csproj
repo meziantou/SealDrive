@@ -1,0 +1,29 @@
+<Project Sdk="Meziantou.NET.Sdk.Web">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <WebAppPath>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '../../../web'))</WebAppPath>
+    <!-- Selects the base image without ICU. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ContainerRepository>meziantou/sealdrive-server</ContainerRepository>
+    <ContainerRuntimeIdentifier>linux-x64</ContainerRuntimeIdentifier>
+    <!-- No shell nor package manager. -->
+    <ContainerFamily>resolute-chiseled</ContainerFamily>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Meziantou.Framework.FullPath" Version="3.0.24" />
+    <InternalsVisibleTo Include="SealDrive.Server.Tests" />
+    <!-- Its packages are installed by the restore. -->
+    <NpmPackageFile Include="$(WebAppPath)package.json" />
+    <ContainerEnvironmentVariable Include="SealDrive__Folders__0" Value="/vaults" />
+  </ItemGroup>
+
+  <!-- `BuildWebApp=false` publishes web/dist as it is, for example once signed (specs/10-web-app.md §9). -->
+  <Target Name="PublishWebApp" BeforeTargets="ComputeResolvedFilesToPublishList">
+    <Exec Condition="'$(BuildWebApp)' != 'false'" Command="npm run build" WorkingDirectory="$(WebAppPath)" />
+    <ItemGroup>
+      <WebAppFile Include="$(WebAppPath)dist/**" />
+      <ResolvedFileToPublish Include="@(WebAppFile)" RelativePath="web/%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>

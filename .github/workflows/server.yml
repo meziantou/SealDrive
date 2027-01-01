@@ -1,0 +1,94 @@
+# Tests the server and builds its container image, with the web app. On the main branch, publishes the image to
+# ghcr.io/meziantou/sealdrive-server.
+name: server
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/actions.lock
+      - .github/workflows/server.yml
+      - Cargo.lock
+      - Cargo.toml
+      - crates/**
+      - server/**
+      - web/**
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Never in the middle of a publication.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # Older versions can't fetch a repository that uses SHA-256.
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+      # The wasm-bindgen CLI must have the version of the crate.
+      - name: Select the versions of the cargo tools
+        id: tools
+        run: |
+          version="$(cargo metadata --format-version 1 --locked | jq -er '.packages[] | select(.name == "wasm-bindgen") | .version')"
+          echo "key=wasm-bindgen-$version" >> "$GITHUB_OUTPUT"
+          echo "tools=wasm-bindgen-cli@$version" >> "$GITHUB_OUTPUT"
+      - name: Cache the cargo tools
+        id: cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/cargo-tools
+          key: cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.key }}
+      - name: Install the cargo tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          TOOLS: ${{ steps.tools.outputs.tools }}
+        # Several words.
+        run: cargo install --locked --root ~/cargo-tools $TOOLS
+      - name: Add the cargo tools to the path
+        run: echo "$HOME/cargo-tools/bin" >> "$GITHUB_PATH"
+      - name: Install Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - name: Install .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: server/global.json
+      - name: Test the server
+        working-directory: server
+        run: dotnet test --configuration Release
+      - name: Build the image
+        working-directory: server/src/SealDrive.Server
+        # On GitHub Actions, Meziantou.NET.Sdk pushes to ghcr.io unless the registry is set, here to none: into Docker.
+        run: dotnet publish -t:PublishContainer -p:ContainerRegistry=
+      - name: Log in to the GitHub registry
+        if: github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Publish the image
+        if: github.ref == 'refs/heads/main'
+        working-directory: server/src/SealDrive.Server
+        env:
+          # MSBuild reads them as properties. On the command line, it would split the tags at the semicolon.
+          ContainerRegistry: ghcr.io
+          ContainerImageTags: latest;sha-${{ github.sha }}
+          # Publishes the web app of the previous step.
+          BuildWebApp: false
+        run: dotnet publish -t:PublishContainer

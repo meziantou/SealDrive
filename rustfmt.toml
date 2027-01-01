@@ -1,0 +1,4 @@
+# Formatting for every crate (`cargo fmt`). Stable options only.
+edition = "2024"
+max_width = 160
+use_small_heuristics = "Max"

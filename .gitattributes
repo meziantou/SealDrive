@@ -1,0 +1,2 @@
+# Reference vaults are compared byte for byte.
+crates/sealdrive-core/tests/vaults/v*/** -text

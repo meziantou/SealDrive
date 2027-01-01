@@ -1,0 +1,32 @@
+name Référence
+conflict /both.txt aaa26f3a15b5fdbe6d964e37ff6cec7b
+file /Documents/after the new key.txt size=11 flags=0
+file /Documents/notes.txt size=4400 flags=0
+file /Documents/renamed.txt size=12 flags=0
+file /Documents/日本語/deep/random.bin size=40000 flags=0
+file /both.txt size=12 flags=8
+file /edited.txt size=6 flags=0
+file /empty size=0 flags=0
+file /same name (conflict PC 2026-05-28).txt size=12 flags=4
+file /same name.txt size=13 flags=0
+file /settled.txt size=12 flags=0
+folder /Documents size=0 flags=0
+folder /Documents/日本語 size=0 flags=0
+folder /Documents/日本語/deep size=0 flags=0
+setting compression.level U64(9)
+trash binned.txt from /Documents/binned.txt
+version /Documents/after the new key.txt 12ecde44154e0c5ccedc4b05086bb45e mtime=1700000000123 device=Mac current=true content=93f2fb90dbb70bf7
+version /Documents/notes.txt 5100633965feb08b1a0cf86f60fbb13f mtime=1700000000123 device=Mac current=true content=eed26183609fd78b
+version /Documents/renamed.txt 960232fdab3e9ed518f211b7df030877 mtime=1700000000123 device=Mac current=true content=5bc66e890acf9286
+version /Documents/日本語/deep/random.bin 847efd147e4eaa68e6e2f2e3f2839ec6 mtime=1700000000123 device=Mac current=true content=de605439030e0a08
+version /both.txt 15ef2542f18d98fb85e9b4525d583170 mtime=1700000000123 device=Mac current=false content=f34848ca92665c34
+version /both.txt cb32cb80833bf74d994345a3d8700114 mtime=1700000000123 device=Mac current=false content=0e8fe68ecb5d436d
+version /both.txt cefbb41b4b5582ba1eec83706bda33c2 mtime=1700000000123 device=PC current=true content=02eca756329f0576
+version /edited.txt a1d4fb1e5ca8ba5d7cb86564961adee2 mtime=1700000000123 device=Mac current=true content=5eef8098ed6ec0a1
+version /edited.txt d39887420bdb3a3143818704e63e594c mtime=1700000000123 device=Mac current=false content=b640e840b19d3786
+version /empty c8f5ca6fc0ded2502751bd0b9dcf9946 mtime=1700000000123 device=Mac current=true content=e3b0c44298fc1c14
+version /same name (conflict PC 2026-05-28).txt 075f1230528b36409ce627c7bd03d168 mtime=1700000000123 device=PC current=true content=02eca756329f0576
+version /same name.txt f94f3ccd42ef5e08fe4cbc0f9d7f472e mtime=1700000000123 device=Mac current=true content=0e8fe68ecb5d436d
+version /settled.txt 8a8285ed24a4565ec27fe40b254fba33 mtime=1700000000123 device=Mac current=false content=f34848ca92665c34
+version /settled.txt a7a8944b1965a5f73542f8e155d6b9e4 mtime=1700000000123 device=PC current=true content=02eca756329f0576
+version /settled.txt f50db2b56053557bae59db7ee51cac44 mtime=1700000000123 device=Mac current=false content=0e8fe68ecb5d436d

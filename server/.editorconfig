@@ -1,0 +1,3 @@
+[*.cs]
+# Standard exception constructors: these exceptions always carry what the server answers.
+dotnet_diagnostic.CA1032.severity = none

@@ -1,0 +1,63 @@
+# Fuzz targets (cargo-fuzz, libFuzzer). Needs a nightly toolchain:
+#   cargo +nightly fuzz run <target> -- -max_total_time=60
+# It is its own workspace so that stable builds of the main workspace never compile it.
+[package]
+name = "sealdrive-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+minicbor = { version = "2.3.1", features = ["derive", "alloc", "std"] }
+zeroize = "1.9.2"
+sealdrive-core = { path = "../crates/sealdrive-core" }
+
+[workspace]
+members = ["."]
+
+[lints.clippy]
+unwrap_used = "deny"
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "object_parsing"
+path = "fuzz_targets/object_parsing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decoders"
+path = "fuzz_targets/decoders.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "merge"
+path = "fuzz_targets/merge.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chunker"
+path = "fuzz_targets/chunker.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pack_roundtrip"
+path = "fuzz_targets/pack_roundtrip.rs"
+test = false
+doc = false
+bench = false

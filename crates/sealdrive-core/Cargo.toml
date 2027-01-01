@@ -1,0 +1,62 @@
+[package]
+name = "sealdrive-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+
+[dependencies]
+# `zeroize` features: ciphers, MACs and hashes erase the keys and states they hold when dropped.
+aes-gcm = { version = "0.11.1", features = ["zeroize"] }
+argon2 = { version = "0.6.0", default-features = false, features = ["zeroize"] }
+async-trait = "0.1.92"
+bip39 = { version = "3.0.0", features = ["zeroize"] }
+caseless = "0.2.2"
+ctutils = "0.4.9"
+futures-util = "0.3.34"
+getrandom = "0.4.4"
+hkdf = "0.13.0"
+hmac = { version = "0.13.0", features = ["zeroize"] }
+minicbor = { version = "2.3.1", features = ["derive", "alloc", "std"] }
+parking_lot = "0.13.0"
+ruzstd = "0.9.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = { version = "0.11.3", features = ["zeroize"] }
+thiserror = "2.0.21"
+unicode-normalization = "0.1.26"
+zeroize = { version = "1.9.2", features = ["derive"] }
+zstd = { version = "0.13.6", default-features = false, optional = true }
+
+[dev-dependencies]
+# The crate's own tests turn on the test-only features below.
+sealdrive-core = { path = ".", features = ["deterministic-random", "insecure-tests"] }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["macros", "net", "io-util", "rt-multi-thread", "time"] }
+
+[features]
+# Compresses with the reference C library, which has compression levels. Without it (browser, Miri), `ruzstd` compresses
+# with its only level. Reading always uses `ruzstd`: both write standard zstd frames.
+native-zstd = ["dep:zstd"]
+# Test builds only, never in an application: lets a test seed every random value (IDs, keys, nonces) so that
+# randomized tests replay exactly. Also compares every incremental update of the view with a full computation.
+deterministic-random = []
+# Test builds only, never in an application: see `insecure_tests`.
+insecure-tests = []
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+futures-channel = "0.3.34"
+tokio = { version = "1.54.2", features = ["rt"] }
+
+[target.'cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))'.dependencies]
+# Reads that don't come from the memory of the system: see `skip_cache`. On macOS, also `fsync`, which the standard library
+# never calls there: see `sync_file`.
+rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4.4", features = ["wasm_js"] }
+
+[lints]
+workspace = true
