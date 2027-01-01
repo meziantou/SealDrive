@@ -15,7 +15,10 @@
 
 `Folders` (§6) lists the folders to serve, for example one that OneDrive synchronizes.
 
-- Each folder is a vault (it has a marker, `sealdrive.json`), or directly contains vaults, whatever their folder names. Deeper folders are not searched, and symbolic links inside a configured folder are not followed.
+- Each folder is a vault (it has a marker, `sealdrive.json`), or directly contains vaults, whatever their folder names. Deeper folders are not searched.
+- **Links.** A configured folder can be a symbolic link. Those inside are not followed, at any level: what is behind one is neither listed nor served (`404`), and a folder whose marker is a link is not a vault. On Linux and macOS, the server opens each folder relative to the previous one, so a link that takes the place of a folder meanwhile is not followed either. On Windows, it checks each level just before it opens the file: a link made between the two would be followed. Files that OneDrive has not downloaded yet are not links.
+- **Regular files only.** Named pipes, sockets and devices are neither listed nor served (`404`). The server finds out without waiting for them.
+- **Small files.** The server reads only the marker and the public labels itself. One larger than 64 KiB is ignored, like one that is not valid JSON; they take less than 1 KiB.
 - The vault ID comes from the marker. The server looks for vaults at startup, when a client lists the vaults, and when a request names an unknown vault: no restart is needed after adding a vault or connecting a drive.
 - If two folders have the same vault (a backup, for example), the server uses the first one it found and logs a warning. Backups should not be in a configured folder.
 - When a known folder can't be reached, has another vault in its place, or has lost its marker, requests for its vault fail with `503`, never `404`: a disconnected drive must not look like deleted objects. The vault is not listed meanwhile. An app or the CLI writes the marker again when it opens the folder ([05](05-vault-format.md) §2).
@@ -94,10 +97,10 @@ The protections that don't need a login:
 
 | ID | Requirement |
 |----|-------------|
-| SRV-SEC-01 | Path handling only through the validated `ObjectName` and `VaultId` types; no user input reaches the file system unvalidated (path traversal tests). |
+| SRV-SEC-01 | Path handling only through the validated `ObjectName` and `VaultId` types; no user input reaches the file system unvalidated (path traversal tests). Only regular files are opened, and no link inside a configured folder is followed (§2). |
 | SRV-SEC-02 | Never writes to a configured folder. The container gets it mounted read-only. |
 | SRV-SEC-03 | Listens on the loopback address unless another one is configured, and only answers to configured host names (§4). |
-| SRV-SEC-04 | Resource limits: request headers within 10 s, list page sizes. |
+| SRV-SEC-04 | Resource limits: request headers within 10 s, list page sizes, size of the files that are read whole (§2). Opening a file never waits for another program. |
 | SRV-SEC-05 | Runs as an unprivileged user; works without any capability. |
 | SRV-SEC-06 | The restore fails on packages with known vulnerabilities (NuGet audit); minimal dependency tree. |
 | SRV-SEC-07 | The TLS proxy, or the VPN, SHOULD offer the hybrid post-quantum key exchange X25519MLKEM768: otherwise a recording of today's traffic can be decrypted later ([04](04-cryptography.md) §9). It only contains encrypted objects and their access pattern. |
