@@ -1,0 +1,294 @@
+# Pull requests: builds the apps and the server, and runs all the tests.
+# Main branch: the same, then publishes a GitHub release with the apps and the server, and the container image
+# ghcr.io/meziantou/sealdrive-server. The version is the one after the last release (scripts/next-version.sh).
+name: ci
+
+on:
+  push:
+    branches: [main]
+    # They would make a release without any change.
+    paths-ignore: ['**/*.md', 'docs/**', 'specs/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Releases are made one after the other, and never stopped in the middle. When several wait, only the last one is made.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_DENY_VERSION: 0.22.3
+  CARGO_SHEAR_VERSION: 1.14.1
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # Older versions can't fetch a repository that uses SHA-256.
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compute the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tags="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+          version="$(scripts/next-version.sh <<< "$tags")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version $version" >> "$GITHUB_STEP_SUMMARY"
+
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+      # The wasm-bindgen CLI must have the version of the crate.
+      - name: Find the version of wasm-bindgen
+        id: wasm-bindgen
+        run: |
+          version="$(cargo metadata --format-version 1 --locked | jq -er '.packages[] | select(.name == "wasm-bindgen") | .version')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache the cargo tools
+        id: cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/cargo-tools
+          key: cargo-tools-${{ runner.os }}-${{ runner.arch }}-wasm-bindgen-${{ steps.wasm-bindgen.outputs.version }}-deny-${{ env.CARGO_DENY_VERSION }}-shear-${{ env.CARGO_SHEAR_VERSION }}
+      - name: Install the cargo tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          WASM_BINDGEN_VERSION: ${{ steps.wasm-bindgen.outputs.version }}
+        run: |
+          cargo install --locked --root ~/cargo-tools "wasm-bindgen-cli@$WASM_BINDGEN_VERSION" \
+            "cargo-deny@$CARGO_DENY_VERSION" "cargo-shear@$CARGO_SHEAR_VERSION"
+      - name: Add the cargo tools to the path
+        run: echo "$HOME/cargo-tools/bin" >> "$GITHUB_PATH"
+      - name: Install Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      # .NET 11 for the server, and the .NET 10 runtime for the tests of the Windows app.
+      - name: Install .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 10.0.x
+          global-json-file: server/global.json
+      - name: Install the packages of the web app and the browser of its tests
+        working-directory: web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Quality gate
+        run: scripts/check.sh
+
+  # Its tests are in the job `check`.
+  server:
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+      - name: Find the version of wasm-bindgen
+        id: wasm-bindgen
+        run: |
+          version="$(cargo metadata --format-version 1 --locked | jq -er '.packages[] | select(.name == "wasm-bindgen") | .version')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache the cargo tools
+        id: cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/cargo-tools
+          key: cargo-tools-${{ runner.os }}-${{ runner.arch }}-wasm-bindgen-${{ steps.wasm-bindgen.outputs.version }}
+      - name: Install the cargo tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          WASM_BINDGEN_VERSION: ${{ steps.wasm-bindgen.outputs.version }}
+        run: cargo install --locked --root ~/cargo-tools "wasm-bindgen-cli@$WASM_BINDGEN_VERSION"
+      - name: Add the cargo tools to the path
+        run: echo "$HOME/cargo-tools/bin" >> "$GITHUB_PATH"
+      - name: Install Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - name: Install .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: server/global.json
+      - name: Set the version
+        run: scripts/set-version.sh "$VERSION"
+      - name: Build the server and the web app
+        working-directory: server/src/SealDrive.Server
+        run: |
+          dotnet publish --output "$GITHUB_WORKSPACE/artifacts/server"
+          cd "$GITHUB_WORKSPACE/artifacts/server"
+          zip -qr "$GITHUB_WORKSPACE/artifacts/sealdrive-server-$VERSION.zip" .
+      # In a file, which the job `release` pushes: no build runs with the right to publish.
+      # On GitHub Actions, Meziantou.NET.Sdk pushes to ghcr.io unless the registry is set, here to none.
+      - name: Build the container image
+        working-directory: server/src/SealDrive.Server
+        env:
+          BuildWebApp: false
+        run: |
+          dotnet publish -t:PublishContainer -p:ContainerRegistry= -p:ContainerImageTags="$VERSION" \
+            -p:ContainerArchiveOutputPath="$GITHUB_WORKSPACE/artifacts/sealdrive-server-image.tar.gz"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-server
+          path: artifacts/sealdrive-server-*.zip
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: image
+          path: artifacts/sealdrive-server-image.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Test
+        run: |
+          macos/build-core.sh --tests
+          cd macos && swift test
+      - name: Set the version
+        run: scripts/set-version.sh "$VERSION"
+      - name: Build the app
+        run: |
+          macos/build-app.sh
+          mkdir -p artifacts
+          # Keeps the signature, which zip can break.
+          ditto -c -k --keepParent macos/build/SealDrive.app "artifacts/SealDrive-$VERSION-macos-arm64.zip"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-macos
+          path: artifacts/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+      - name: Install .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Test
+        shell: pwsh
+        working-directory: windows
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./build-core.ps1 -Tests -Targets x86_64-pc-windows-msvc
+          dotnet test --project tests/SealDrive.Kit.Tests -p:CoreProfile=checks
+          dotnet test --project tests/SealDrive.Windows.Tests -p:CoreProfile=checks
+      - name: Set the version
+        run: scripts/set-version.sh "$VERSION"
+      - name: Build the app
+        shell: pwsh
+        working-directory: windows
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./build-core.ps1
+          New-Item -ItemType Directory -Force ../artifacts | Out-Null
+          foreach ($arch in 'x64', 'arm64') {
+            dotnet publish src/SealDrive.App -c Release -r "win-$arch" -o "publish/win-$arch"
+            if (-not (Test-Path "publish/win-$arch/sealdrive_ffi.dll")) { throw "the core is missing for $arch" }
+            Compress-Archive "publish/win-$arch/*" "../artifacts/SealDrive-$env:VERSION-windows-$arch.zip"
+          }
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-windows
+          path: artifacts/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that can publish. It runs no code of the repository.
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [version, check, server, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      IMAGE: ghcr.io/meziantou/sealdrive-server
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # When an old run is started again, for example: its image would replace the one of the release.
+      - name: Check that the version is not released yet
+        run: |
+          tags="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+          if grep -qxF "v$VERSION" <<< "$tags"; then
+            echo "::error::v$VERSION is already released: start a new run"
+            exit 1
+          fi
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: image
+          path: image
+      - name: Publish the container image
+        run: |
+          docker load --input image/sealdrive-server-image.tar.gz
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for tag in "$VERSION" latest; do
+            docker tag "meziantou/sealdrive-server:$VERSION" "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
+      - name: Create the release
+        run: |
+          (cd release && sha256sum -- * > SHA256SUMS)
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "SealDrive $VERSION" --generate-notes release/*
