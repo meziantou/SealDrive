@@ -148,6 +148,8 @@ Downloaded content lives in the sync root folder, protected by the user's NTFS p
 
 An import or an export goes on after a file that fails, then lists what failed. One unlock, lock or removal runs at a time for each vault, so that it is never opened twice.
 
+The app starts File Explorer with its full path in the Windows folder. It loads the libraries of Windows from `System32` only, and the core from its own folder: never what has the same name in the current folder.
+
 ## 7. Background maintenance
 
 While a vault is unlocked, the app runs maintenance ([09](09-maintenance.md)) when the PC is on AC power and not in battery saver, at most once a day per vault. A run that fails is shown on the vault's page.

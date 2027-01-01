@@ -1,5 +1,8 @@
 using System.Runtime.InteropServices;
 
+// The core is always next to this assembly.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+
 namespace SealDrive.Kit;
 
 /// <summary>
