@@ -56,7 +56,7 @@ pub struct ListPage  { pub items: Vec<(ObjectName, ObjectMeta)>, pub next_cursor
 
 pub enum StorageError {
     NotFound, AlreadyExists, Unavailable { retry_after: Option<Duration> },
-    PermissionDenied, QuotaExceeded, InvalidName, Io(String),
+    PermissionDenied, QuotaExceeded, InvalidName, TooLarge, Io(String),
 }
 ```
 
@@ -65,6 +65,8 @@ pub enum StorageError {
 **A listing is complete or it fails.** An entry that can't be read (network share cut off, drive with errors) is an error for the whole call, never a shorter list: the engine takes a missing name for a missing object. Only an object deleted during the listing is left out.
 
 **A vault is only created where there is none**: no marker, and no key slot, log, checkpoint or pack either (`holds_objects`). A vault whose marker was lost, or has not been synchronized yet, would otherwise pass for the leftovers of the new one.
+
+**`get` has a limit**: an object longer than any of its kind ([05](05-vault-format.md) §10) is `TooLarge`, and at most one byte more than the limit is read, even if the object grows meanwhile. The engine treats it as a damaged object, not as a problem of the storage. An offline copy does not download it, and is complete without it. In the browser, the download stops at the limit, whatever `Content-Length` says.
 
 **`put` succeeds only when every byte is stored.** A full disk can show up at the last write, or only when the file is flushed: both are checked before the object gets its final name.
 

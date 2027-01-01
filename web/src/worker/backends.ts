@@ -1,5 +1,5 @@
 // What the core needs, implemented in the worker (spec 07, 10 §3): the storage of a vault, which is only read, and a small
-// store on this device. Errors thrown to the core carry a `code`: NotFound, Unavailable, InvalidName, Io.
+// store on this device. Errors thrown to the core carry a `code`: NotFound, Unavailable, InvalidName, TooLarge, Io.
 
 function storageError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
@@ -31,9 +31,17 @@ function retryAfter(h: Headers) {
   return /^\d+$/.test(v) ? Math.min(Number(v) * 1000, MAX_RETRY_AFTER_MS) : null;
 }
 
-async function send(url: string, init: RequestInit, name: string): Promise<Answer> {
+/** Fails with `TooLarge` once the body has more than `maxLength` bytes, whatever its `Content-Length` says. */
+async function send(url: string, init: RequestInit, name: string, maxLength: number): Promise<Answer> {
   const control = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
+  let length = 0;
+  const receive = (bytes: number) => {
+    length += bytes;
+    if (length <= maxLength) return;
+    control.abort();
+    throw storageError("TooLarge", name);
+  };
   const alive = () => {
     clearTimeout(timer);
     timer = setTimeout(() => control.abort(), MAX_SILENCE_MS);
@@ -45,12 +53,14 @@ async function send(url: string, init: RequestInit, name: string): Promise<Answe
     const progress = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
       transform(chunk, out) {
         alive();
+        receive(chunk.byteLength);
         out.enqueue(chunk);
       },
     });
     const body = res.body ? new Uint8Array(await new Response(res.body.pipeThrough(progress)).arrayBuffer()) : new Uint8Array();
     return { status: res.status, ok: res.ok, headers: res.headers, body };
   } catch (e) {
+    if (length > maxLength) throw storageError("TooLarge", name);
     throw storageError("Unavailable", control.signal.aborted ? `${name}: the server doesn't answer` : `${name}: ${e}`);
   } finally {
     clearTimeout(timer!);
@@ -66,22 +76,22 @@ export class HttpBackend {
   }
 
   /** Sends a request, again after a network failure, a server error or throttling, and returns the last answer. */
-  private async request(url: string, init: RequestInit, name: string): Promise<Answer> {
+  private async request(url: string, init: RequestInit, name: string, maxLength = Infinity): Promise<Answer> {
     for (let attempt = 1; ; attempt++) {
       let wait = FIRST_WAIT_MS * 2 ** (attempt - 1);
       try {
-        const r = await send(url, init, name);
+        const r = await send(url, init, name, maxLength);
         if ((r.status !== 429 && r.status < 500) || attempt >= ATTEMPTS) return r;
         wait = retryAfter(r.headers) ?? wait;
       } catch (e) {
-        if (attempt >= ATTEMPTS) throw e;
+        if (attempt >= ATTEMPTS || (e as { code?: string }).code === "TooLarge") throw e;
       }
       await new Promise((r) => setTimeout(r, wait));
     }
   }
 
-  async get(name: string) {
-    const res = await this.request(`${this.url}/${name}`, {}, name);
+  async get(name: string, maxLength: number) {
+    const res = await this.request(`${this.url}/${name}`, {}, name, maxLength);
     if (!res.ok) throw statusError(res.status, name);
     return res.body;
   }

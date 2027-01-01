@@ -15,6 +15,28 @@ pub const MARKER_NAME: &str = "sealdrive.json";
 
 use crate::error::{Error, Result};
 use crate::ids::Id;
+use crate::padme::padme;
+
+/// The marker and the labels: a few short JSON fields. The server has the same limit (spec 11 §2).
+const MAX_JSON_LEN: u64 = 64 * 1024;
+/// A header of at most 64 KiB, and at most 48 bytes for each key that the vault has had. Epochs have 32 bits and advance by
+/// 32,768 on average: all of them fit.
+const MAX_SLOT_LEN: u64 = 8 * 1024 * 1024;
+/// Writers close a pack at 256 MiB at most. Its directory, with the smallest blobs, and the padding take less than the rest.
+const MAX_PACK_LEN: u64 = 1024 * 1024 * 1024;
+
+/// The most bytes that an object can have (spec 05 §10). A longer one is damaged: backends refuse it before they read it whole.
+pub fn max_object_len(name: &str) -> u64 {
+    if name.starts_with(PREFIX_KEYS) {
+        MAX_SLOT_LEN
+    } else if name.starts_with(PREFIX_PACKS) {
+        MAX_PACK_LEN
+    } else if name.starts_with(PREFIX_LOGS) || name.starts_with(PREFIX_CHECKPOINTS) {
+        padme((envelope::HEADER_LEN + 4 + envelope::MAX_SINGLE_PAYLOAD + envelope::TAG_LEN) as u64)
+    } else {
+        MAX_JSON_LEN
+    }
+}
 
 /// Reads fields one after the other from untrusted bytes. Every read checks the length, so a short input is a
 /// format error (with the message given to `new`), never a panic.
@@ -101,4 +123,24 @@ pub fn id_from_name(name: &str) -> Option<Id> {
         return None;
     }
     Some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the writers make fits: otherwise a vault would lose objects that are good.
+    #[test]
+    fn the_largest_objects_fit_their_limits() {
+        let id = Id([1; 16]);
+        assert_eq!(max_object_len(MARKER_NAME), 65_536);
+        assert_eq!(max_object_len(&label_name(&id)), 65_536);
+        // 131,072 rotations of the key: all that the epochs allow on average.
+        assert!(max_object_len(&slot_name(&id)) >= 64 * 1024 + 2 * 65_536 * 48 + 64 + 16 + 9);
+        for name in [log_name(&id), checkpoint_name(&id)] {
+            let padded = padme(envelope::MAX_SINGLE_PAYLOAD as u64 + 68);
+            assert!((padded..80 * 1024 * 1024).contains(&max_object_len(&name)));
+        }
+        assert!(max_object_len(&pack_name(&id)) >= 4 * 256 * 1024 * 1024);
+    }
 }

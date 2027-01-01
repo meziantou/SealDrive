@@ -17,6 +17,7 @@ mod sync;
 mod tree;
 mod write;
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -242,7 +243,8 @@ impl LockedVault {
         }
         // One slot that can't be used must not keep the others from opening the vault.
         let (mut refused, mut skipped) = (false, None);
-        for s in &self.slots {
+        let mut attempts = Attempts::new(cred, &self.slots);
+        while let Some(s) = attempts.next() {
             let SlotHeader { slot_id, kdf_salt, .. } = &s.header;
             let kek = match (cred, s.header.slot_type) {
                 (Credential::Password(pw), SLOT_PASSWORD) => {
@@ -267,7 +269,12 @@ impl LockedVault {
                 _ => continue,
             };
             match s.unwrap_bundle(&kek) {
-                Ok(b) => opened.push((b, Some(*slot_id))),
+                Ok(b) => {
+                    if self.vault_id().is_none_or(|id| id == b.vault_id) {
+                        attempts.opened();
+                    }
+                    opened.push((b, Some(*slot_id)));
+                }
                 Err(_) => refused = true,
             }
         }
@@ -337,6 +344,49 @@ fn newest_keys(bundles: Vec<(KeyBundle, Option<Id>)>, last: u32) -> Result<(Vaul
     Ok((bundle.into_keys()?, slot))
 }
 
+/// The slots in the order in which to try a credential. Anyone who can write to the storage can add slots that take long to
+/// try (spec 04 §4.5).
+struct Attempts<'a> {
+    /// The next one is the last. With what it costs to try it (`Argon2Params::cost`).
+    waiting: Vec<(u64, &'a KeySlot)>,
+    /// What the next attempts can cost in all. `None` until a slot is open: the credential can be the one of any slot, so
+    /// none is left out.
+    budget: Option<u64>,
+}
+
+impl<'a> Attempts<'a> {
+    /// The cheapest first: slots that cost more don't delay the good one.
+    fn new(cred: &Credential, slots: &'a [KeySlot]) -> Self {
+        let cost = |s: &KeySlot| match (cred, s.argon_params()) {
+            (Credential::Password(_), Some(params)) => params.cost(),
+            _ => 0,
+        };
+        let mut waiting: Vec<_> = slots.iter().rev().map(|s| (cost(s), s)).collect();
+        waiting.sort_by_key(|(cost, _)| Reverse(*cost));
+        Self { waiting, budget: None }
+    }
+
+    /// The credential opened a slot of the vault. Another one may have newer keys (`newest_keys`): the others are still tried,
+    /// those with the newest first, but not at any cost.
+    fn opened(&mut self) {
+        if self.budget.is_none() {
+            self.budget = Some(Argon2Params::MAX_COST);
+            self.waiting.sort_by_key(|(cost, s)| (s.header.write_epoch, Reverse(*cost)));
+        }
+    }
+
+    fn next(&mut self) -> Option<&'a KeySlot> {
+        while let Some((cost, slot)) = self.waiting.pop() {
+            let Some(budget) = &mut self.budget else { return Some(slot) };
+            if let Some(left) = budget.checked_sub(cost) {
+                *budget = left;
+                return Some(slot);
+            }
+        }
+        None
+    }
+}
+
 async fn read_slots(backend: &DynBackend) -> Result<Vec<KeySlot>> {
     match read_usable_slots(backend).await? {
         (_, Some(e)) => Err(e.into()),
@@ -359,7 +409,8 @@ async fn read_usable_slots(backend: &DynBackend) -> Result<(Vec<KeySlot>, Option
                 Ok(s) if s.header.slot_id == id => slots.push(s),
                 _ => {}
             },
-            Err(StorageError::NotFound(_)) => {}
+            // Too large: damaged, like one that can't be parsed.
+            Err(StorageError::NotFound(_) | StorageError::TooLarge(_)) => {}
             Err(e @ StorageError::Unavailable(_)) => return Err(e.into()),
             Err(e) => unread = Some(e),
         }
@@ -1339,7 +1390,12 @@ impl Vault {
                     Err(StorageError::AlreadyExists(_)) => {
                         // A crash during the first upload can leave an empty or truncated object under the final name
                         // on backends without atomic creation. The log name is ours alone: replace it if incomplete.
-                        if self.inner.backend.get(&name).await? != p.bytes {
+                        let intact = match self.inner.backend.get(&name).await {
+                            Ok(stored) => stored == p.bytes,
+                            Err(StorageError::TooLarge(_)) => false,
+                            Err(e) => return Err(e.into()),
+                        };
+                        if !intact {
                             self.inner.backend.delete(&name).await?;
                             self.inner.backend.put(&name, p.bytes.clone()).await?;
                         }
@@ -1401,7 +1457,7 @@ impl Vault {
             if self.inner.st.lock().listed_logs.contains(&part.id) {
                 match self.inner.backend.get(&log_name(&part.id)).await {
                     Ok(stored) if stored == part.bytes => continue,
-                    Ok(_) | Err(StorageError::NotFound(_)) => {}
+                    Ok(_) | Err(StorageError::NotFound(_) | StorageError::TooLarge(_)) => {}
                     Err(e) => return Err(e.into()),
                 }
             }
@@ -1501,6 +1557,56 @@ pub fn normalize_name(name: &str) -> Result<String> {
         return Err(Error::InvalidName(name.to_string()));
     }
     Ok(n)
+}
+
+#[cfg(test)]
+mod attempts_tests {
+    use super::*;
+    use crate::crypto::random_array;
+
+    /// A slot with these Argon2id parameters, which are not used.
+    fn slot(m_kib: u32, t: u32, write_epoch: u32) -> KeySlot {
+        let vmks = vec![format::keyslot::EpochKeyCbor { epoch: write_epoch, vmk: random_array(), flags: 0 }];
+        let bundle = KeyBundle { vault_id: Id([1; 16]), vmks, write_epoch, dedup_epoch: write_epoch, label: None, created: 0 };
+        let argon = Some(Argon2Params { m_kib, t, p: 1 });
+        let (_, bytes) = KeySlot::build(&bundle.vault_id, SLOT_PASSWORD, argon, None, &bundle, |_| Ok(Zeroizing::new([2; 32]))).expect("build slot");
+        KeySlot::parse(&bytes).expect("parse slot")
+    }
+
+    fn rest(mut attempts: Attempts<'_>) -> Vec<(u32, u32)> {
+        std::iter::from_fn(|| attempts.next()).map(|s| (s.argon_params().expect("password slot").t, s.header.write_epoch.expect("epoch"))).collect()
+    }
+
+    #[test]
+    fn every_slot_is_tried_until_one_opens() {
+        const GIB: u32 = 1024 * 1024;
+        let mut slots = vec![slot(GIB, 4, 9); 20];
+        slots.push(slot(131_072, 3, 1));
+        let password = Credential::Password("x".into());
+        // The cheapest first, and the others whatever they cost: one of them may be the one of this password.
+        let all = rest(Attempts::new(&password, &slots));
+        assert_eq!((all.len(), all.first()), (21, Some(&(3, 1))));
+
+        let mut attempts = Attempts::new(&password, &slots);
+        attempts.next().expect("a first slot");
+        attempts.opened();
+        assert_eq!(rest(attempts), [(4, 9)], "about as long as one slot can take");
+    }
+
+    /// As after a rotation that was interrupted before it deleted the old slots.
+    #[test]
+    fn newer_keys_are_found_after_a_slot_opened() {
+        let mut slots = vec![slot(131_072, 3, 1); 30];
+        slots.push(slot(131_072, 8, 7));
+        let mut attempts = Attempts::new(&Credential::Password("x".into()), &slots);
+        assert_eq!(attempts.next().and_then(|s| s.header.write_epoch), Some(1));
+        attempts.opened();
+        assert_eq!(rest(attempts).first(), Some(&(8, 7)));
+        // Without Argon2id, nothing is left out.
+        let mut attempts = Attempts::new(&Credential::Recovery("x".into()), &slots);
+        attempts.opened();
+        assert_eq!(rest(attempts).len(), 31);
+    }
 }
 
 #[cfg(test)]

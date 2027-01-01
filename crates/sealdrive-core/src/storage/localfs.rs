@@ -4,8 +4,8 @@ use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use super::{Backend, OBJECT_PREFIXES, StorageError, StorageResult, has_objects, validate_name};
-use crate::format::{MARKER_NAME, PREFIX_KEYS};
+use super::{Backend, OBJECT_PREFIXES, StorageError, StorageResult, check_len, has_objects, validate_name};
+use crate::format::{MARKER_NAME, PREFIX_KEYS, max_object_len};
 
 /// No write takes that long, here or on another device that shares the folder.
 pub(super) const LEFTOVER_AGE: Duration = Duration::from_hours(24);
@@ -99,6 +99,17 @@ impl LocalFsBackend {
                 let _ = fs::remove_file(e.path());
             }
         }
+    }
+
+    /// Reads at most one byte more than what the object can have, even if the file grows meanwhile.
+    pub(super) fn get_sync(&self, name: &str) -> StorageResult<Vec<u8>> {
+        let f = File::open(self.path(name)).or_else(|e| self.failed(&e, name))?;
+        let len = f.metadata().map_err(|e| io_err(&e, name))?.len();
+        check_len(name, len)?;
+        let mut data = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
+        f.take(max_object_len(name).saturating_add(1)).read_to_end(&mut data).map_err(|e| io_err(&e, name))?;
+        check_len(name, data.len() as u64)?;
+        Ok(data)
     }
 
     fn range_sync(&self, name: &str, offset: u64, len: u64) -> StorageResult<Vec<u8>> {
@@ -395,7 +406,7 @@ impl Backend for LocalFsBackend {
 
     async fn get(&self, name: &str) -> StorageResult<Vec<u8>> {
         validate_name(name)?;
-        self.off_thread(name, |b, name| fs::read(b.path(name)).or_else(|e| b.failed(&e, name))).await
+        self.off_thread(name, Self::get_sync).await
     }
 
     async fn get_range(&self, name: &str, offset: u64, len: u64) -> StorageResult<Vec<u8>> {
@@ -443,6 +454,29 @@ impl Backend for LocalFsBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The files take no space on the disk, except on Windows. Without a limit, reading them would take their size in memory.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_larger_than_its_object_can_be_is_refused() {
+        let dir = tempfile::tempdir().expect("create temp directory");
+        let b = LocalFsBackend::new(dir.path());
+        b.put_sync(MARKER_NAME, b"{}").expect("write stored object");
+        for name in [MARKER_NAME, "labels/a.json", "keys/a.key", "logs/a", "checkpoints/a", "packs/ab/abcd"] {
+            let path = b.path(name);
+            fs::create_dir_all(path.parent().expect("parent folder")).expect("create folder");
+            let max = max_object_len(name);
+            let f = File::create(&path).expect("create file");
+            f.set_len(max.saturating_add(1)).expect("set file size");
+            assert_eq!(b.get_sync(name), Err(StorageError::TooLarge(name.to_string())));
+            f.set_len(1 << 40).expect("set file size");
+            assert_eq!(b.get_sync(name), Err(StorageError::TooLarge(name.to_string())));
+            if max <= 8 * 1024 * 1024 {
+                f.set_len(max).expect("set file size");
+                assert_eq!(b.get_sync(name).map(|d| d.len() as u64), Ok(max));
+            }
+        }
+    }
 
     /// Part of a folder must never pass for all of it: what is missing would look deleted.
     #[cfg(unix)]

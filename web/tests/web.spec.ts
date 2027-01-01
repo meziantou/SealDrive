@@ -1,7 +1,7 @@
 import { test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -368,6 +368,10 @@ test("one damaged object is no sign of a changed key, and one damaged key file d
     key[key.length - 1] ^= 1;
     writeFileSync(join(keys, `${"0".repeat(31)}${i}.key`), key);
   }
+  // One that is longer than any key file: its download stops, and the others are used.
+  const large = join(keys, `${"e".repeat(32)}.key`);
+  writeFileSync(large, "");
+  truncateSync(large, 3 * 2 ** 30);
   const { page, context } = await device(browser);
   await unlock(page, vault);
   await expect(page.getByTestId("incomplete")).toBeVisible();
@@ -424,20 +428,22 @@ test("a storage that goes back in time is announced, also after a reload", async
 test("a device without enough memory, or a crash, is reported instead of waiting for ever", async ({ browser }) => {
   const vault = await Vault.create("Memory", { "a.txt": "a" });
   const { page, context } = await device(browser);
-  // The password now needs 4 GiB, more than the WebAssembly code can have.
+  // The password now needs 2 GiB and 2 passes, the most that is accepted: more than the WebAssembly code can have.
   let changed = 0;
   await page.route("**/objects/keys/**", async (r) => {
     const response = await r.fetch();
     const body = await response.body();
     const at = body.indexOf(Buffer.from([0x1a, 0x00, 0x02, 0x00, 0x00])); // 128 MiB, in KiB, as CBOR
     if (at > 0) {
-      body[at + 2] = 0x40;
+      body[at + 2] = 0x20;
+      expect(body.subarray(at + 5, at + 7)).toEqual(Buffer.from([0x02, 0x03])); // t = 3
+      body[at + 6] = 0x02;
       changed++;
     }
     await r.fulfill({ response, body });
   });
   await unlock(page, vault);
-  await expect(page.getByRole("alert")).toContainText("4096 MiB of free memory");
+  await expect(page.getByRole("alert")).toContainText("2048 MiB of free memory");
   await expect(page.getByRole("alert")).toContainText("recovery key or a passkey");
   expect(changed).toBeGreaterThan(0);
   await page.unroute("**/objects/keys/**");

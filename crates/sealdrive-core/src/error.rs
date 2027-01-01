@@ -15,7 +15,7 @@ pub enum Error {
     #[error("wrong password, recovery key or passkey")]
     WrongCredentials,
     #[error("storage error: {0}")]
-    Storage(#[from] StorageError),
+    Storage(#[source] StorageError),
     #[error("integrity error: {0}")]
     Integrity(String),
     #[error("content is not available yet (sync in progress)")]
@@ -63,6 +63,7 @@ impl Error {
                 StorageError::PermissionDenied(m) => StorageError::PermissionDenied(note(m)),
                 StorageError::InvalidName(m) => StorageError::InvalidName(note(m)),
                 StorageError::Io(m) => StorageError::Io(note(m)),
+                StorageError::TooLarge(m) => StorageError::TooLarge(note(m)),
             }),
             Self::Integrity(m) => Self::Integrity(note(m)),
             Self::Format(m) => Self::Format(note(m)),
@@ -81,6 +82,16 @@ impl Error {
     }
     pub fn integrity(msg: impl Into<String>) -> Self {
         Self::Integrity(msg.into())
+    }
+}
+
+impl From<StorageError> for Error {
+    fn from(e: StorageError) -> Self {
+        match e {
+            // The object is damaged, like one that can't be parsed. The storage has no problem.
+            StorageError::TooLarge(_) => Self::Format(e.to_string()),
+            e => Self::Storage(e),
+        }
     }
 }
 

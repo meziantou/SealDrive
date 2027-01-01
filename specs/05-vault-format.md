@@ -338,3 +338,12 @@ Its blob ID is `HMAC-SHA-256(K_chunk_d, encoded_list)`, so identical lists dedup
 | Name | 255 UTF-8 bytes |
 | Chunk list per blob | 65 536 entries |
 | File size | 2⁶³ − 1 bytes (practically limited by storage) |
+
+**Whole objects.** A reader refuses an object that is larger than any writer makes, before it reads it in memory, and treats it as damaged:
+
+| Object | Largest stored size | Why |
+|------|-------|-------|
+| Marker, public label | 64 KiB | A few short fields. The server has the same limit ([11](11-server.md) §2) |
+| Key slot | 8 MiB | 64 KiB of header, and 48 bytes for each key that the vault has had: as many as there are epochs |
+| Log, checkpoint | 64 MiB of CBOR, with its envelope and padding | What readers accept |
+| Pack | 1 GiB | 256 MiB of blobs, with the directory of the smallest ones and the padding |

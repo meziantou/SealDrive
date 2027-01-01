@@ -10,7 +10,7 @@ use common::*;
 use sealdrive_core::clock::ManualClock;
 use sealdrive_core::crypto::{Argon2Params, VaultKeys, kek_password};
 use sealdrive_core::format::keyslot::{KeyBundle, KeySlot, SLOT_PASSWORD};
-use sealdrive_core::format::slot_name;
+use sealdrive_core::format::{MARKER_NAME, log_name, max_object_len, slot_name};
 use sealdrive_core::localstore::MemoryLocalStore;
 use sealdrive_core::storage::{Backend, DynBackend, MemoryBackend, StorageError, StorageResult};
 use sealdrive_core::{Credential, Error, Id, LockedVault, MaintenanceOptions, OnConflict, Result, SlotSpec, Vault, WriteOptions};
@@ -134,8 +134,9 @@ async fn add_unusable_slot(mem: &MemoryBackend, v: &Vault, argon: Argon2Params) 
 
 #[tokio::test]
 async fn a_key_slot_that_cannot_be_used_does_not_keep_the_others_from_opening() {
-    // Too large, impossible, and too weak for a real vault.
-    for argon in [Argon2Params { m_kib: u32::MAX, t: 3, p: 1 }, Argon2Params { m_kib: 131_072, t: 3, p: 0 }, Argon2Params { m_kib: 1, t: 0, p: 16 }] {
+    // Too large, too long, impossible, and too weak for a real vault. The second would take minutes for each slot.
+    let too_long = Argon2Params { m_kib: 2 * 1024 * 1024, t: 64, p: 1 };
+    for argon in [Argon2Params { m_kib: u32::MAX, t: 3, p: 1 }, too_long, Argon2Params { m_kib: 131_072, t: 3, p: 0 }, Argon2Params { m_kib: 1, t: 0, p: 16 }] {
         let (mem, clock) = (MemoryBackend::new(), clock());
         let v = create(mem.clone(), clock.clone()).await;
         // Some before the good one, and some after it: they are tried in the order of their random IDs.
@@ -156,6 +157,46 @@ async fn a_key_slot_that_cannot_be_used_does_not_keep_the_others_from_opening() 
     mem.delete(&slot_name(&good)).await.expect("delete stored object");
     let r = unlock(mem.clone(), password(PASSWORD), &clock).await.map(drop);
     assert!(matches!(&r, Err(Error::Format(m)) if m.contains("argon2")), "{r:?}");
+}
+
+/// Files that are longer than any object of their kind are damaged ones, and are treated as such.
+#[tokio::test]
+async fn objects_that_are_too_large_do_not_keep_the_vault_from_opening() {
+    let (mem, clock) = (MemoryBackend::new(), clock());
+    let v = create(mem.clone(), clock.clone()).await;
+    v.write_file(Id::ZERO, "f", b"f", nv()).await.expect("write vault file");
+    let marker = mem.get(MARKER_NAME).await.expect("read stored object");
+    let key = mem.names().into_iter().find(|n| n.starts_with("keys/")).expect("a key slot");
+    let good = mem.get(&key).await.expect("read stored object");
+    let large = |like: &[u8], name: &str, filler: u8| {
+        let mut bytes = like.to_vec();
+        bytes.resize(usize::try_from(max_object_len(name)).expect("size") + 1, filler);
+        bytes
+    };
+    // JSON with spaces at the end, which can be parsed, and a slot with the ID of its name.
+    replace(&mem, MARKER_NAME, large(&marker, MARKER_NAME, b' ')).await;
+    let label = format!("labels/{}.json", Id::random());
+    mem.put(&label, large(br#"{"label":"large","updated":99999999999999}"#, &label, b' ')).await.expect("write stored object");
+    let other = Id::random();
+    mem.put(&slot_name(&other), large(&good, &slot_name(&other), 0)).await.expect("write stored object");
+    let log = log_name(&Id::random());
+    mem.put(&log, large(b"", &log, 0)).await.expect("write stored object");
+
+    let locked = LockedVault::open(mem.clone()).await.expect("open vault");
+    assert_eq!(locked.slots().len(), 1);
+    assert_ne!(locked.public_label().map(|l| l.label.as_str()), Some("large"));
+    let r = unlock(mem.clone(), password("wrong"), &clock).await.map(drop);
+    assert!(matches!(r, Err(Error::WrongCredentials)), "{r:?}");
+    let other_device = unlock(mem.clone(), password(PASSWORD), &clock).await.expect("unlock vault");
+    let r = other_device.sync().await.expect("sync vault");
+    assert_eq!((r.unreadable_logs, r.unreadable_checkpoints), (1, 0), "reported as damaged: {r:?}");
+    let r = other_device.verify(false).await.expect("verify vault");
+    assert_eq!(r.damaged_unlock_methods, [other.to_string()]);
+    assert_eq!(other_device.list(Id::ZERO).expect("list entries").len(), 1);
+    // As with one that is damaged, the unlock methods can still be changed. Any log that can't be read makes that wait.
+    mem.delete(&log).await.expect("delete stored object");
+    other_device.rotate_master_key(slot("new")).await.expect("rotate vault key");
+    unlock(mem.clone(), password("new"), &clock).await.expect("unlock vault");
 }
 
 /// A disk that can't read one file any more.

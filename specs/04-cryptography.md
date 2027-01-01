@@ -94,7 +94,7 @@ A     = Argon2id(pw, salt = slot.kdf_salt (16 B), m, t, p, out = 32)
 KEK   = HKDF-SHA-256(salt = ∅, IKM = A, info = "SealDrive/v1/keyslot/password" ‖ slot_id, L = 32)
 ```
 
-- Defaults: m = 131 072 KiB (128 MiB), t = 3, p = 1. These are also the **minimums for slot creation on every device, mobile browsers included**: a client MUST NOT create a slot with less memory or fewer passes. Minimum accepted when reading: m ≥ 65 536 KiB, t ≥ 2 (headroom for future suites). Maximum accepted: m ≤ 4 GiB, t ≤ 64, p ≤ 16 (to avoid a hostile slot freezing the client).
+- Defaults: m = 131 072 KiB (128 MiB), t = 3, p = 1. These are also the **minimums for slot creation on every device, mobile browsers included**: a client MUST NOT create a slot with less memory or fewer passes. Minimum accepted when reading: m ≥ 65 536 KiB, t ≥ 2 (headroom for future suites). Maximum accepted: m ≤ 2 GiB, t ≤ 64, p ≤ 16, and m × t ≤ 4 GiB (32 passes at 128 MiB). One slot then takes at most about 2 s on a computer of 2026, so that a hostile one cannot freeze the client.
 - A device that cannot allocate 128 MiB for Argon2id (some low-memory phone browsers) cannot use password slots. The client shows a clear error and suggests the recovery key or a passkey instead: the core checks this allocation, because in WebAssembly a failed one otherwise ends the program.
 - At slot creation the client MAY calibrate t (keeping m) to reach about 1 s on the current device, but never below the defaults.
 - p = 1 keeps unlock times similar in single-threaded WASM.
@@ -132,8 +132,11 @@ Slots are immutable. Any change (password change, new epoch) writes a **new** sl
 
 ### 4.5 Unlock algorithm
 
-1. List `keys/`; parse every slot. One that can't be read or parsed, or whose Argon2id parameters are refused, never keeps the others from being tried. If none opens the vault, its error is shown when it may be the reason, rather than "wrong password".
-2. For the chosen credential type, try each slot of that type: derive the KEK and try to unwrap. Argon2id runs once per password slot (slots have different salts); the UI SHOULD order slots by the locally remembered last-used slot.
+1. List `keys/`; parse every slot. One that can't be read or parsed, that is too large, or whose Argon2id parameters are refused, never keeps the others from being tried. If none opens the vault, its error is shown when it may be the reason, rather than "wrong password".
+2. For the chosen credential type, try each slot of that type: derive the KEK and try to unwrap. Argon2id runs once per password slot (slots have different salts).
+   - The cheapest slots (m × t) are tried first: slots that the provider adds, and that cost more than the real one, do not delay it. All are tried until one opens, whatever they cost: a correct password is never refused because a slot was left out.
+   - Once one is open, the others are only tried to find newer keys (after an interrupted rotation), those with the newest epoch first, for at most 4 GiB of m × t in all.
+   - What remains: with a wrong password, or with many slots as cheap as the real one, the time grows with the number of slots. The provider can delete the slots as well.
 3. The slot's associated data starts with the vault ID, which the bundle also holds. So a slot is enough, even if the vault has lost its marker ([05](05-vault-format.md) §2): decrypt the bundle without checking its tag, read only `vault_id`, then authenticate the bundle with this ID. Nothing else is used before this succeeds. The ID must be the marker's, if there is one.
 4. If unwrap fails on every slot: "wrong password" (no detail on which slot).
 
