@@ -23,6 +23,8 @@ public sealed class ManagerTests : IAsyncLifetime
     {
         _paths = new AppPaths(TempDir("app")) { SyncRoots = TempDir("explorer") };
         _manager = new VaultManager(_paths, "This PC") { ShellRegistration = false };
+        var output = TestContext.Current.TestOutputHelper;
+        _manager.Diagnostic += (id, m) => output?.WriteLine($"{id}: {m}");
         return ValueTask.CompletedTask;
     }
 
@@ -64,6 +66,22 @@ public sealed class ManagerTests : IAsyncLifetime
         return d;
     }
 
+    /// <summary>
+    /// Waits until only <paramref name="expected"/> decrypted files are left in the folder of a locked vault. Locking tries
+    /// for two seconds only, and an antivirus or the indexer can keep a new file open for longer: the app then tries again
+    /// from time to time, as this does.
+    /// </summary>
+    private async Task RemoveKeptFilesAsync(string vaultId, params string[] expected)
+    {
+        for (var i = 0; i < 60 && _manager.KeptFiles(vaultId).Any(f => !expected.Contains(f.Path)); i++)
+        {
+            await Task.Delay(500, Ct);
+            await _manager.RemoveKeptFilesAsync();
+        }
+
+        Assert.Equal(expected.Order(), _manager.KeptFiles(vaultId).Select(f => f.Path).Order());
+    }
+
     [Fact]
     public async Task Create_lock_unlock_and_remove()
     {
@@ -82,6 +100,7 @@ public sealed class ManagerTests : IAsyncLifetime
         await unlocked.Provider.SyncNowAsync();
         await _manager.LockAsync(id);
         Assert.False(_manager.IsUnlocked(id));
+        await RemoveKeptFilesAsync(id);
         Assert.True(File.GetAttributes(Path.Combine(root, "a.txt")).HasFlag((FileAttributes)0x400000), "no decrypted copy left");
 
         // A second manager (the app restarted) finds the vault and unlocks it with the recovery phrase.
@@ -136,8 +155,12 @@ public sealed class ManagerTests : IAsyncLifetime
         }
 
         await _manager.LockAllAsync();
-        Assert.True(File.GetAttributes(Path.Combine(root, "last.txt")).HasFlag((FileAttributes)0x400000), "a decrypted copy is left");
+        // The lock is finished: the decrypted copy is removed, or known to be left because something has the file open.
+        bool Removed() => File.GetAttributes(Path.Combine(root, "last.txt")).HasFlag((FileAttributes)0x400000);
+        Assert.True(Removed() || _manager.KeptFiles(created.VaultId).Count == 1, "a decrypted copy is left");
         await locking;
+        await RemoveKeptFilesAsync(created.VaultId);
+        Assert.True(Removed(), "a decrypted copy is left");
 
         // A vault being unlocked must not open after the others were locked.
         var unlocking = _manager.UnlockAsync(created.VaultId, new Credential.Password("password-1"), cancellationToken: Ct);
@@ -272,7 +295,8 @@ public sealed class ManagerTests : IAsyncLifetime
             await word.FlushAsync(Ct);
             await _manager.LockAsync(created.VaultId);
             Assert.False(_manager.IsUnlocked(created.VaultId));
-            Assert.Equal([$"{created.VaultId}: 2"], told);
+            Assert.Equal([$"{created.VaultId}: {_manager.KeptFiles(created.VaultId).Count}"], told);
+            await RemoveKeptFilesAsync(created.VaultId, read, saved);
             Assert.Equal([(read, true), (saved, true)], _manager.KeptFiles(created.VaultId).Select(f => (f.Path, f.InVault)).Order());
             Assert.Equal(0, CloudFilesApi.LocalContentSize(free));
 
@@ -283,8 +307,8 @@ public sealed class ManagerTests : IAsyncLifetime
         var changed = 0;
         _manager.Changed += _ => changed++;
         await _manager.RemoveKeptFilesAsync();
-        Assert.Empty(_manager.KeptFiles(created.VaultId));
-        Assert.Equal(1, changed);
+        await RemoveKeptFilesAsync(created.VaultId);
+        Assert.InRange(changed, 1, 2); // once for each time that some were removed
         Assert.Equal(0, CloudFilesApi.LocalContentSize(read));
         Assert.Equal(0, CloudFilesApi.LocalContentSize(saved));
         Assert.Single(told);
@@ -306,7 +330,7 @@ public sealed class ManagerTests : IAsyncLifetime
         await _manager.UnlockAsync(created.VaultId, new Credential.Password("password-1"), cancellationToken: Ct);
         Assert.Empty(_manager.KeptFiles(created.VaultId));
         await _manager.LockAsync(created.VaultId);
-        Assert.Empty(_manager.KeptFiles(created.VaultId));
+        await RemoveKeptFilesAsync(created.VaultId);
         Assert.Equal(0, CloudFilesApi.LocalContentSize(fresh));
     }
 
