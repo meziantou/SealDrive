@@ -98,9 +98,8 @@ it. All the options are in [specs/11](specs/11-server.md) §6.
 
 ### Container
 
-Each change of the server or the web app on the main branch publishes the image `ghcr.io/meziantou/sealdrive-server`
-([server.yml](.github/workflows/server.yml)), with the tags `latest` and `sha-<commit>`. While the package is private, run `docker login ghcr.io` first,
-with a token that has the scope `read:packages`.
+Each [release](#releases) publishes the image `ghcr.io/meziantou/sealdrive-server`, with its version and `latest` as tags. While the
+package is private, run `docker login ghcr.io` first, with a token that has the scope `read:packages`.
 
 To build it yourself instead, and load it into Docker as `meziantou/sealdrive-server`:
 
@@ -278,7 +277,7 @@ SealDrive can't read them either, and says so in the list. Rename them on the se
 
 ## Tests
 
-The CI workflow (`.github/workflows/check.yml`) is disabled for now: run `scripts/check.sh` before pushing.
+CI runs them too, for each pull request and on the main branch ([Releases](#releases)).
 Run them locally with:
 
 ```bash
@@ -329,6 +328,22 @@ These options build a core that accepts the fast, weak passwords of the tests, i
 exist, and go on with what a device has kept locally. Read the [rules](docs/storage-format.md#compatibility) first. The tests
 `vectors` and `reference` of `crates/sealdrive-core` check it: if one fails, fix the code, never the published values or the
 [reference vaults](crates/sealdrive-core/tests/vaults/README.md).
+
+## Releases
+
+[ci.yml](.github/workflows/ci.yml) builds the apps and the server, and runs all the tests, for each pull request. On the main branch, it
+then publishes a [GitHub release](https://github.com/meziantou/SealDrive/releases) and the [container image](#container). A
+change of the documentation alone makes no release.
+
+| File of the release | |
+|---|---|
+| `SealDrive-<version>-macos-arm64.zip` | The macOS app, for Apple silicon. Its signature is ad hoc ([limits](macos/README.md#hardened-build)): macOS blocks it until you allow it in **System Settings > Privacy & Security**. |
+| `SealDrive-<version>-windows-x64.zip`, `…-arm64.zip` | The Windows app. It is not signed: SmartScreen warns the first time. |
+| `sealdrive-server-<version>.zip` | The server with the web app. It needs the ASP.NET Core 11 runtime: `dotnet SealDrive.Server.dll`. |
+| `SHA256SUMS` | The hashes of the other files. |
+
+The version is the one of the last release with its last number increased. To release a new minor or major version, set it in the root
+`Cargo.toml`. The other files that have a version get it during the build (`scripts/set-version.sh`).
 
 ## Code quality
 

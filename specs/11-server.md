@@ -83,7 +83,7 @@ The protections that don't need a login:
 
 ## 7. Operations
 
-- **Deployment:** a framework-dependent .NET application, or an OCI image for Linux x64, built by `dotnet publish -t:PublishContainer` on the chiseled ASP.NET Core image: no shell, non-root, works with a read-only root file system and without capabilities. It serves the folder `/vaults`, to mount read-only. The user of the container must be allowed to read it (`--user`). CI publishes the image of the main branch to `ghcr.io/meziantou/sealdrive-server` (`.github/workflows/server.yml`).
+- **Deployment:** a framework-dependent .NET application, or an OCI image for Linux x64, built by `dotnet publish -t:PublishContainer` on the chiseled ASP.NET Core image: no shell, non-root, works with a read-only root file system and without capabilities. It serves the folder `/vaults`, to mount read-only. The user of the container must be allowed to read it (`--user`). Each release publishes both: the application as a file of the GitHub release, and the image as `ghcr.io/meziantou/sealdrive-server` (`.github/workflows/ci.yml`).
 - **Health:** `GET /alive` (liveness), `GET /health` (`503` if a configured folder can't be read). Restart the server on the first one only. Both check the host name too.
 - **Telemetry:** metrics and traces go to an OpenTelemetry collector when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 - **Logs:** structured JSON on the standard output. The levels are in the `Logging` section of the configuration.

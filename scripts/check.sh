@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Quality gate, also run by CI (.github/workflows/check.yml): formatting, lints, dependency policy and tests, plus slower opt-in checks.
+# Quality gate, also run by CI (.github/workflows/ci.yml): formatting, lints, dependency policy and tests, plus slower opt-in checks.
 # Exits non-zero on the first failure.
 #
 #   scripts/check.sh                 formatting, clippy (fuzz targets included), rustdoc, unused dependencies, cargo-deny, Rust tests,
