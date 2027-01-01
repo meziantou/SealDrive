@@ -24,7 +24,9 @@ defaults:
     shell: bash
 
 env:
+  # renovate: datasource=crate depName=cargo-deny
   CARGO_DENY_VERSION: 0.22.3
+  # renovate: datasource=crate depName=cargo-shear
   CARGO_SHEAR_VERSION: 1.14.1
 
 jobs:
