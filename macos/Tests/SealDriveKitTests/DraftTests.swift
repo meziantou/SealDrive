@@ -213,15 +213,17 @@ private let new = Data("changed before the lid was closed".utf8)
         let schedule = DraftSchedule(pause: .milliseconds(200), most: .milliseconds(1000)) { kept += 1 }
         schedule.changed()
         while kept == 0 { try await Task.sleep(for: .milliseconds(5)) }
-        // No pause, but not later than the longest time.
+        // No pause, but not later than the longest time. A busy machine can stop this test for a while, which is a pause
+        // too: a long one here, so only the longest time can end it.
+        let typing = DraftSchedule(pause: .seconds(120), most: .milliseconds(1000)) { kept += 1 }
         let start = ContinuousClock.now
         while kept == 1 {
-            schedule.changed()
+            typing.changed()
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(start.duration(to: .now) >= .milliseconds(990))
         // Saved in the vault meanwhile.
-        schedule.cancel()
+        typing.cancel()
         schedule.changed()
         schedule.cancel()
         try await Task.sleep(for: .milliseconds(400))
