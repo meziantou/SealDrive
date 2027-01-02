@@ -7,7 +7,7 @@ namespace SealDrive.App;
 
 internal static class Shell
 {
-    public static void OpenFolder(string path) => Process.Start(new ProcessStartInfo("explorer.exe", new List<string> { path }) { UseShellExecute = false })?.Dispose();
+    public static void OpenFolder(string path) => Process.Start(FileExplorer.StartInfo(path))?.Dispose();
 
     /// <summary>Opens a file with its default app (through the vault's File Explorer folder: decrypted on demand).</summary>
     public static void Open(string path) => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();

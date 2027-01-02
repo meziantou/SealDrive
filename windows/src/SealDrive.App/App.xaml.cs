@@ -181,6 +181,7 @@ public partial class App : Application
     }
 
     [System.Runtime.InteropServices.LibraryImport("user32.dll", EntryPoint = "MessageBoxW", StringMarshalling = System.Runtime.InteropServices.StringMarshalling.Utf16)]
+    [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
     private static partial int MessageBox(nint owner, string text, string caption, uint type);
 
     public async Task QuitAsync()
