@@ -11,13 +11,19 @@ internal sealed partial class Store
 {
     public const string Marker = "sealdrive.json";
 
+    /// <summary>
+    /// The largest marker or label that is read. They take less than 1 KiB
+    /// (spec 11 §2).
+    /// </summary>
+    public const int MaxJsonSize = 64 * 1024;
+
     private readonly ImmutableArray<FullPath> _folders;
     private readonly ILogger _logger;
 
     private readonly Lock _vaultsLock = new();
 
     /// <summary>Kept while a folder is unavailable: "try again later" and "no such vault" are different answers.</summary>
-    private readonly Dictionary<VaultId, FullPath> _vaults = [];
+    private readonly Dictionary<VaultId, VaultFolder> _vaults = [];
 
     /// <summary>Second copies of a vault, reported once.</summary>
     private readonly HashSet<FullPath> _ignored = [];
@@ -38,7 +44,7 @@ internal sealed partial class Store
     public IReadOnlyList<(VaultId Id, string Label)> GetVaults()
     {
         ScanFolders();
-        KeyValuePair<VaultId, FullPath>[] vaults;
+        KeyValuePair<VaultId, VaultFolder>[] vaults;
         lock (_vaultsLock)
         {
             vaults = [.. _vaults];
@@ -48,18 +54,18 @@ internal sealed partial class Store
     }
 
     /// <summary>The folder of a vault. Fails if there is no such vault, or if it can't be reached now.</summary>
-    public FullPath GetDirectory(VaultId vault)
+    private VaultFolder GetFolder(VaultId vault)
     {
-        if (GetKnown() is not { } directory)
+        if (GetKnown() is not { } folder)
         {
             ScanFolders();
-            directory = GetKnown() ?? throw new StoreException(StoreError.NotFound);
+            folder = GetKnown() ?? throw new StoreException(StoreError.NotFound);
         }
 
         // Another drive may be mounted at the same place: never give the objects of another vault.
-        return ReadVaultId(directory) == vault ? directory : throw new StoreException(StoreError.Unavailable);
+        return ReadVaultId(folder) == vault ? folder : throw new StoreException(StoreError.Unavailable);
 
-        FullPath? GetKnown()
+        VaultFolder? GetKnown()
         {
             lock (_vaultsLock)
             {
@@ -68,30 +74,22 @@ internal sealed partial class Store
         }
     }
 
-    /// <summary>Opens an object for reading.</summary>
+    /// <summary>Opens an object for reading. What is not a regular file, or is behind a link, is no object.</summary>
     public FileStream Open(VaultId vault, ObjectName name)
     {
-        var path = GetDirectory(vault) / name.Value;
+        var folder = GetFolder(vault);
         try
         {
-            // Without a lock on the file: the vault may be in use by an app, or by a synchronization tool.
-            return new FileStream(path, new FileStreamOptions
-            {
-                Mode = FileMode.Open,
-                Access = FileAccess.Read,
-                Share = FileShare.ReadWrite | FileShare.Delete,
-                Options = FileOptions.Asynchronous,
-                BufferSize = 0,
-            });
-        }
-        catch (UnauthorizedAccessException e) when (Directory.Exists(path))
-        {
-            throw new StoreException(StoreError.NotFound, message: null, e);
+            return folder.Open(name.Value);
         }
         catch (Exception e) when (StoreException.IsFileSystemError(e))
         {
             // A file is also missing when its drive is: clients must not take that for a deleted object.
-            GetDirectory(vault);
+            GetFolder(vault);
+            // Windows doesn't open a folder as a file.
+            if (e is UnauthorizedAccessException && Directory.Exists(folder.Directory / name.Value))
+                throw new StoreException(StoreError.NotFound, message: null, e);
+
             throw StoreException.FromFileSystem(e);
         }
     }
@@ -102,7 +100,7 @@ internal sealed partial class Store
     /// </summary>
     public ObjectPage List(VaultId vault, string prefix, string? cursor, int limit)
     {
-        var directory = GetDirectory(vault);
+        var directory = GetFolder(vault).Directory;
         List<ObjectEntry> items;
         try
         {
@@ -114,7 +112,7 @@ internal sealed partial class Store
         }
 
         // The walk skips what is missing: a drive removed meanwhile would look like deleted objects.
-        GetDirectory(vault);
+        GetFolder(vault);
         if (items.Count <= limit)
             return new ObjectPage(items, NextCursor: null);
 
@@ -123,15 +121,15 @@ internal sealed partial class Store
     }
 
     /// <summary>The current public label (spec 05 §2.1), or the name of the folder.</summary>
-    private static string GetLabel(FullPath directory)
+    private static string GetLabel(VaultFolder folder)
     {
         string? label = null;
         var newest = 0ul;
         try
         {
-            foreach (var entry in Walk(directory, "", "labels/", after: null))
+            foreach (var entry in Walk(folder.Directory, "", "labels/", after: null))
             {
-                if (TryReadJson(directory / entry.Name) is { ValueKind: JsonValueKind.Object } json
+                if (TryReadJson(folder, entry.Name) is { ValueKind: JsonValueKind.Object } json
                     && json.TryGetProperty("label", out var value) && value.ValueKind is JsonValueKind.String
                     && json.TryGetProperty("updated", out var updated) && updated.ValueKind is JsonValueKind.Number && updated.TryGetUInt64(out var time)
                     // The walk is in name order: on a tie, the last name wins.
@@ -147,7 +145,7 @@ internal sealed partial class Store
             // Only informative.
         }
 
-        return label ?? directory.Name ?? "";
+        return label ?? folder.Directory.Name ?? "";
     }
 
     /// <summary>Whether every configured folder can be read.</summary>
@@ -172,23 +170,23 @@ internal sealed partial class Store
     /// <summary>Looks for vaults in the configured folders: some may be new, or on a drive that was just connected.</summary>
     private void ScanFolders()
     {
-        foreach (var (vault, directory) in _folders.SelectMany(FindVaults))
+        foreach (var (vault, folder) in _folders.SelectMany(FindVaults))
         {
             lock (_vaultsLock)
             {
                 var isKnown = _vaults.TryGetValue(vault, out var known);
-                if (isKnown && known == directory)
+                if (isKnown && known == folder)
                     continue;
 
                 if (isKnown && ReadVaultId(known) == vault)
                 {
-                    if (_ignored.Add(directory))
-                        LogVaultIgnored(vault, directory);
+                    if (_ignored.Add(folder.Directory))
+                        LogVaultIgnored(vault, folder.Directory);
                 }
                 else
                 {
-                    _vaults[vault] = directory;
-                    LogVaultFound(vault, directory);
+                    _vaults[vault] = folder;
+                    LogVaultFound(vault, folder.Directory);
                 }
             }
         }
@@ -198,18 +196,20 @@ internal sealed partial class Store
     /// The vaults of a configured folder: itself, or the folders directly inside, in name order. Does not follow symbolic links
     /// inside: they could lead to places that the configuration does not name.
     /// </summary>
-    private static List<(VaultId Vault, FullPath Directory)> FindVaults(FullPath folder)
+    private static List<(VaultId Vault, VaultFolder Folder)> FindVaults(FullPath folder)
     {
-        if (ReadVaultId(folder) is { } single)
-            return [(single, folder)];
+        var itself = new VaultFolder(folder, Name: null);
+        if (ReadVaultId(itself) is { } single)
+            return [(single, itself)];
 
-        var result = new List<(VaultId Vault, FullPath Directory)>();
+        var result = new List<(VaultId Vault, VaultFolder Folder)>();
         try
         {
             foreach (var (name, kind) in EnumerateEntries(folder).OrderBy(entry => entry.Name, StringComparer.Ordinal))
             {
-                if (kind is EntryKind.Directory && ReadVaultId(folder / name) is { } vault)
-                    result.Add((vault, folder / name));
+                var inside = new VaultFolder(folder, name);
+                if (kind is EntryKind.Directory && ReadVaultId(inside) is { } vault)
+                    result.Add((vault, inside));
             }
         }
         catch (Exception e) when (StoreException.IsFileSystemError(e))
@@ -221,8 +221,8 @@ internal sealed partial class Store
     }
 
     /// <summary>The vault ID in the marker of a vault folder. <see langword="null"/> if it is not one.</summary>
-    private static VaultId? ReadVaultId(FullPath directory)
-        => TryReadJson(directory / Marker) is { } marker && IsMarker(marker, out var vault) ? vault : null;
+    private static VaultId? ReadVaultId(VaultFolder folder)
+        => TryReadJson(folder, Marker) is { } marker && IsMarker(marker, out var vault) ? vault : null;
 
     private static bool IsMarker(JsonElement marker, [NotNullWhen(true)] out VaultId? vault)
     {
@@ -232,11 +232,20 @@ internal sealed partial class Store
             && marker.TryGetProperty("vault_id", out var id) && id.ValueKind is JsonValueKind.String && VaultId.TryParse(id.GetString(), out vault);
     }
 
-    private static JsonElement? TryReadJson(FullPath path)
+    /// <summary><see langword="null"/> for a file that is missing, is not JSON or is larger than <see cref="MaxJsonSize"/>.</summary>
+    private static JsonElement? TryReadJson(VaultFolder folder, string name)
     {
         try
         {
-            return JsonElement.Parse(File.ReadAllBytes(path));
+            using var file = folder.Open(name);
+            var size = file.Length;
+            if (size > MaxJsonSize)
+                return null;
+
+            // One more byte than expected tells that the file is growing: it is not complete.
+            var content = new byte[size + 1];
+            var length = file.ReadAtLeast(content, content.Length, throwOnEndOfStream: false);
+            return length < content.Length ? JsonElement.Parse(content.AsSpan(0, length)) : null;
         }
         catch (Exception e) when (e is JsonException || StoreException.IsFileSystemError(e))
         {
@@ -259,7 +268,7 @@ internal sealed partial class Store
                 foreach (var entry in Walk(path, name, prefix, after))
                     yield return entry;
             }
-            else if (GetFileSize(path) is { } size)
+            else if (GetFileSize(directory, name[relative.Length..]) is { } size)
             {
                 yield return new ObjectEntry(name, size);
             }
@@ -308,15 +317,38 @@ internal sealed partial class Store
         return entries;
     }
 
-    private static long? GetFileSize(FullPath path)
+    /// <summary><see langword="null"/> if it is deleted meanwhile, or is not a regular file.</summary>
+    private static long? GetFileSize(FullPath directory, string name)
     {
         try
         {
-            return new FileInfo(path).Length;
+            var size = new FileInfo(directory / name).Length;
+            // No object is empty, but for a write that was interrupted. Pipes, sockets and devices are, and only opening tells.
+            if (size is 0)
+                RegularFile.Open(directory, name).Dispose();
+
+            return size;
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // An empty file that can't be opened is listed, as one with a content is.
+            return 0;
+        }
+    }
+
+    /// <summary>The folder of a vault: a configured folder, or a folder directly inside, which must not be a link.</summary>
+    private readonly record struct VaultFolder(FullPath Configured, string? Name)
+    {
+        public FullPath Directory => Name is null ? Configured : Configured / Name;
+
+        public FileStream Open(string objectName)
+        {
+            var segments = objectName.Split('/');
+            return Name is null ? RegularFile.Open(Configured, segments) : RegularFile.Open(Configured, [Name, .. segments]);
         }
     }
 

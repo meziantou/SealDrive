@@ -64,21 +64,31 @@ import Testing
     }
 
     @Test(arguments: Photos.allCases, [0.1, 0.6]) func aStorageThatGoesAwayDuringAnImportGetsTheRestLater(_ photos: Photos, _ part: Double) async throws {
-        let root = tempDir("vault")
-        let away = root.deletingLastPathComponent().appendingPathComponent("away-\(UUID().uuidString)")
-        let vault = try await device(root, "Mac").create(name: "V", password: "password-1", recoveryKey: false).vault
         let source = try photos.make()
-        async let importing = vault.importFiles([source], into: "")
-        // Not always at the same step of a save.
-        try await waitForFiles(Int(part * Double(photos.count)), in: vault)
-        try FileManager.default.moveItem(at: root, to: away)
-        let report = await importing
-        #expect(report.stopped != nil && report.saved < photos.count)
-        try? FileManager.default.removeItem(at: root)
-        try FileManager.default.moveItem(at: away, to: root)
-        let rest = await vault.importRest(of: report)
-        #expect(rest.left == [] && rest.stopped == nil && rest.saved == photos.count, "first: \(describe(report))\nrest: \(describe(rest))")
-        #expect(try await files(vault) == photos.paths)
+        for _ in 0..<10 {
+            let root = tempDir("vault")
+            let away = root.deletingLastPathComponent().appendingPathComponent("away-\(UUID().uuidString)")
+            let vault = try await device(root, "Mac").create(name: "V", password: "password-1", recoveryKey: false).vault
+            async let importing = vault.importFiles([source], into: "")
+            // Not always at the same step of a save.
+            try await waitForFiles(Int(part * Double(photos.count)), in: vault)
+            try FileManager.default.moveItem(at: root, to: away)
+            let report = await importing
+            try? FileManager.default.removeItem(at: root)
+            try FileManager.default.moveItem(at: away, to: root)
+            if report.stopped == nil {
+                // A busy machine can stop this test until the import is complete: then nothing was interrupted.
+                try #require(report.left == [] && report.saved == photos.count, "\(describe(report))")
+                try #require(try await files(vault) == photos.paths)
+                continue
+            }
+            #expect(report.saved < photos.count)
+            let rest = await vault.importRest(of: report)
+            #expect(rest.left == [] && rest.stopped == nil && rest.saved == photos.count, "first: \(describe(report))\nrest: \(describe(rest))")
+            #expect(try await files(vault) == photos.paths)
+            return
+        }
+        Issue.record("the storage never went away before the end of the import")
     }
 
     /// Its content is stored, and the change is kept on this Mac: a sync finishes the save.
