@@ -444,11 +444,12 @@ public sealed class SyncProviderTests : IAsyncLifetime
         await SyncAfterLocalChangeAsync();
         await _provider.SyncNowAsync();
 
-        // Created on both devices before they synced: the vault keeps both and shows one under a conflict name.
+        // Created on both devices before they synced: the vault keeps both and shows one under a conflict name. If a cycle in
+        // the background got the other one before this one was old enough to be uploaded, this one is "report (1).txt".
         var names = (await _local.ListAsync()).Select(n => n.Name).Order().ToArray();
         Assert.Equal(2, names.Length);
         Assert.Contains("report.txt", names);
-        Assert.Contains(names, n => n.StartsWith("report (conflict ", StringComparison.Ordinal));
+        Assert.Contains(names, n => n == "report (1).txt" || n.StartsWith("report (conflict ", StringComparison.Ordinal));
         var local = Directory.GetFiles(_root).Select(Path.GetFileName).Order().ToArray();
         Assert.Equal(names, local);
         var texts = await Task.WhenAll(local.Select(n => File.ReadAllTextAsync(Path.Combine(_root, n!), Ct)));

@@ -126,8 +126,18 @@ impl Argon2Params {
     /// Cheap parameters, only for tests (never accepted for real vaults unless `allow_weak` is set).
     pub const TEST_ONLY: Self = Self { m_kib: 256, t: 1, p: 1 };
 
+    /// Of `cost`: about 2 seconds on a computer of 2026, and more than 10 times `DEFAULT`.
+    pub const MAX_COST: u64 = 4 * 1024 * 1024;
+    /// The most that RFC 9106 recommends.
+    const MAX_M_KIB: u32 = 2 * 1024 * 1024;
+
+    /// The memory filled in all the passes, in KiB: the time is proportional to it. `p` doesn't count: one thread does it all.
+    pub fn cost(&self) -> u64 {
+        u64::from(self.m_kib).saturating_mul(u64::from(self.t))
+    }
+
     pub fn validate_for_read(&self, allow_weak: bool) -> Result<()> {
-        if self.m_kib > 4 * 1024 * 1024 || self.t > 64 || self.p == 0 || self.p > 16 {
+        if self.m_kib > Self::MAX_M_KIB || self.t > 64 || self.p == 0 || self.p > 16 || self.cost() > Self::MAX_COST {
             return Err(Error::format("argon2 parameters too large"));
         }
         if !allow_weak && (self.m_kib < 65_536 || self.t < 2) {
@@ -313,6 +323,20 @@ pub fn parse_recovery_phrase(phrase: &str) -> Result<Zeroizing<[u8; 32]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_parameters_have_a_bounded_cost() {
+        let read = |m_kib, t, p| Argon2Params { m_kib, t, p }.validate_for_read(false).is_ok();
+        // What the apps and the command line make, also with the passes calibrated as spec 04 §4.1 allows.
+        for t in 3..=32 {
+            assert!(read(131_072, t, 1), "{t}");
+        }
+        assert!(read(65_536, 2, 1) && read(65_536, 64, 16) && read(1024 * 1024, 4, 4) && read(2 * 1024 * 1024, 2, 4));
+        assert!(!read(65_535, 2, 1) && !read(65_536, 1, 1) && !read(131_072, 3, 0) && !read(131_072, 3, 17));
+        // Each one is within the limits of its own, but not both.
+        assert!(!read(131_072, 33, 1) && !read(1024 * 1024, 5, 1) && !read(2 * 1024 * 1024, 3, 1));
+        assert!(!read(2 * 1024 * 1024 + 1, 1, 1) && !read(4 * 1024 * 1024, 2, 1) && !read(u32::MAX, u32::MAX, 1));
+    }
 
     #[test]
     fn ct_eq_compares_content_and_length() {

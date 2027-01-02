@@ -1248,7 +1248,9 @@ impl Vault {
                     },
                     Err(StorageError::NotFound(_)) => rep.missing_packs.push(*id),
                     // A bad sector, for example. The files that need it are looked for below.
-                    Err(e @ (StorageError::Io(_) | StorageError::PermissionDenied(_))) => rep.damaged_blobs.push(format!("{id}: {e}")),
+                    Err(e @ (StorageError::Io(_) | StorageError::PermissionDenied(_) | StorageError::TooLarge(_))) => {
+                        rep.damaged_blobs.push(format!("{id}: {e}"));
+                    }
                     Err(e) => return Err(e.into()),
                 }
             }

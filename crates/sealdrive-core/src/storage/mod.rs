@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::MaybeSend;
 use crate::crypto::{ct_eq, sha256};
-use crate::format::{PREFIX_CHECKPOINTS, PREFIX_KEYS, PREFIX_LOGS, PREFIX_PACKS, id_from_name};
+use crate::format::{PREFIX_CHECKPOINTS, PREFIX_KEYS, PREFIX_LOGS, PREFIX_PACKS, id_from_name, max_object_len};
 
 mod fault;
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,9 +40,17 @@ pub enum StorageError {
     InvalidName(String),
     #[error("I/O error: {0}")]
     Io(String),
+    /// Longer than any object with this kind of name: damaged. It was not read.
+    #[error("object too large: {0}")]
+    TooLarge(String),
 }
 
 pub type StorageResult<T> = Result<T, StorageError>;
+
+/// `TooLarge` if an object of this length can't be one with this name.
+pub fn check_len(name: &str, len: u64) -> StorageResult<()> {
+    if len > max_object_len(name) { Err(StorageError::TooLarge(name.to_string())) } else { Ok(()) }
+}
 
 /// Validates an object name: `/`-separated segments matching `^[a-z0-9][a-z0-9._-]{0,63}$`, at most 4 segments.
 pub fn validate_name(name: &str) -> StorageResult<()> {
@@ -70,8 +78,13 @@ pub trait Backend: MaybeSend {
     async fn put_verified(&self, name: &str, data: Vec<u8>) -> StorageResult<bool> {
         let expected = sha256(&data);
         self.put(name, data).await?;
-        Ok(ct_eq(&sha256(&self.get(name).await?), &expected))
+        match self.get(name).await {
+            Ok(stored) => Ok(ct_eq(&sha256(&stored), &expected)),
+            Err(StorageError::TooLarge(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
+    /// Reads a whole object. One longer than `max_object_len` is `TooLarge`, without reading the rest in memory.
     async fn get(&self, name: &str) -> StorageResult<Vec<u8>>;
     async fn get_range(&self, name: &str, offset: u64, len: u64) -> StorageResult<Vec<u8>>;
     async fn head(&self, name: &str) -> StorageResult<Option<u64>>;

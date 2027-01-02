@@ -109,6 +109,15 @@ A name has 1 to 4 segments separated by `/`, at most 255 characters. Each segmen
 
 Readers MUST ignore names that do not have exactly this shape. Sync services create files such as `<id> (1).key`.
 
+**Largest sizes.** Writers MUST NOT make a larger object, and readers treat one as damaged. They SHOULD refuse it before they read it whole in memory.
+
+| Object | Largest stored size |
+|---|---|
+| Marker, public label | 64 KiB |
+| Key slot | 8 MiB |
+| Log, checkpoint | `padme(48 + 4 + 64 MiB + 16)`, see [§7.2](#72-single-segment-objects) |
+| Pack | 1 GiB |
+
 ---
 
 ## 4. Plaintext objects
@@ -204,7 +213,12 @@ of the bundle before this succeeds.
 anyone can write one. Only when a slot has a `write_epoch` that the session doesn't know, and that this device has not seen replaced, must it stop
 writing and ask to unlock again. Otherwise, treat the object as damaged. A slot without field 8 (made during the development) counts as unknown.
 
-**Slots that can't be used.** One that can't be read or parsed, or whose Argon2id parameters are refused, MUST NOT keep the others from being tried.
+**Slots that can't be used.** One that can't be read or parsed, that is too large ([§3](#3-object-names)), or whose Argon2id parameters are refused, MUST NOT keep the others from being tried.
+
+**Order of the attempts.** Anyone who can write to the storage can add slots. So try those that cost the least first (`m × t`), and every
+slot until one opens: the password can be the one of any slot. Once a slot of this vault is open, another one can still have newer keys
+([§24](#24-changing-keys)): go on with those that have the greatest field 8, but leave out those that would make the total of `m × t` since
+then exceed 4,194,304 KiB.
 
 ### Key-encryption key (KEK)
 
@@ -215,7 +229,8 @@ writing and ask to unlock again. Otherwise, treat the object as damaged. A slot 
 | Passkey | `KEK = HKDF(kdf_salt, prf_output, "SealDrive/v1/keyslot/passkey" ‖ slot_id, 32)` |
 
 - **Argon2id parameters.** New slots use m = 131,072 KiB, t = 3, p = 1 by default. Writers MUST NOT use less than 128 MiB. Readers accept
-  65,536 ≤ m ≤ 4,194,304 KiB, 2 ≤ t ≤ 64 and 1 ≤ p ≤ 16, and refuse anything else *before* they compute the hash.
+  65,536 ≤ m ≤ 2,097,152 KiB, 2 ≤ t ≤ 64, 1 ≤ p ≤ 16 and m × t ≤ 4,194,304 KiB, and refuse anything else *before* they compute the hash.
+  With m = 131,072 KiB, a writer can use up to 32 passes. Version 1.0.0 accepted more, but every version has made its slots with the default.
 - **Recovery secret:** 32 random bytes, shown as a 24-word BIP-39 English phrase. On input, change to lowercase, collapse white space and check
   the BIP-39 checksum. The secret is the BIP-39 *entropy*, not the BIP-39 seed.
 - **Passkey:** `prf_output` is the result of the WebAuthn PRF extension with `eval.first = prf_salt`, at least 32 bytes.

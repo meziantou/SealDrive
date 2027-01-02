@@ -575,6 +575,59 @@ async fn a_copy_is_not_replaced_by_damaged_files() {
     assert_eq!(c.read_file(g, None).await.expect("read offline"), b"g");
 }
 
+/// Files of the storage that are longer than any object can be: the copy does without them, and doesn't wait for them.
+#[tokio::test]
+async fn objects_that_are_too_large_are_not_copied() {
+    use sealdrive_core::format::{log_name, max_object_len, pack_name, slot_name};
+    /// Lists a pack with a size that no pack has: a real one would take 1 GiB here.
+    struct LargePack(Arc<Nas>, String);
+    #[async_trait::async_trait]
+    impl Backend for LargePack {
+        async fn put(&self, name: &str, data: Vec<u8>) -> StorageResult<()> {
+            self.0.put(name, data).await
+        }
+        async fn get(&self, name: &str) -> StorageResult<Vec<u8>> {
+            assert_ne!(name, self.1, "it must not be read");
+            self.0.get(name).await
+        }
+        async fn get_range(&self, name: &str, offset: u64, len: u64) -> StorageResult<Vec<u8>> {
+            self.0.get_range(name, offset, len).await
+        }
+        async fn head(&self, name: &str) -> StorageResult<Option<u64>> {
+            self.0.head(name).await
+        }
+        async fn list(&self, prefix: &str) -> StorageResult<Vec<(String, u64)>> {
+            let mut objects = self.0.list(prefix).await?;
+            if prefix.starts_with("packs/") {
+                objects.push((self.1.clone(), u64::MAX / 4));
+            }
+            Ok(objects)
+        }
+        async fn delete(&self, name: &str) -> StorageResult<()> {
+            self.0.delete(name).await
+        }
+    }
+
+    let w = world().await;
+    let f = w.a.write_file(Id::ZERO, "f", &data(1, 100_000), nv()).await.expect("write file");
+    for name in [slot_name(&Id::random()), log_name(&Id::random())] {
+        let size = usize::try_from(max_object_len(&name)).expect("size") + 1;
+        w.mem.put(&name, vec![0; size]).await.expect("write stored object");
+    }
+    let storage = Arc::new(LargePack(w.nas.clone(), pack_name(&Id::random())));
+    let c = open_copy(w.dir.path(), "c", storage.clone(), &w.clock).await;
+    let r = c.replicate().await.expect("synchronize");
+    assert!(!r.blocked && r.sync.unreadable_logs == 1, "{r:?}");
+    assert_eq!(c.download_content(u64::MAX).await.expect("copy the content"), 0, "nothing else is missing");
+    c.write_file(Id::ZERO, "g", b"g", nv()).await.expect("write file");
+    assert_eq!(c.replicate().await.expect("synchronize").status.pending_changes, 0);
+    drop(c);
+    w.nas.set_down(true);
+    let c = open_copy(w.dir.path(), "c", storage, &w.clock).await;
+    assert_eq!(c.read_file(f, None).await.expect("read offline"), data(1, 100_000));
+    assert_eq!(names(&c), ["f", "g"]);
+}
+
 /// Damages the packs of the copy, or other objects of it.
 fn damage_copy(w: &World, folder: &str, damage: fn(&mut Vec<u8>)) {
     for file in files(&w.dir.path().join("copy/objects").join(folder)) {

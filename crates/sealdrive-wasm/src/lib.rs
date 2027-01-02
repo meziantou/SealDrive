@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use js_sys::{Array, Promise, Reflect, Uint8Array};
 use sealdrive_core::clock::Clock;
+use sealdrive_core::format::max_object_len;
 use sealdrive_core::localstore::LocalStore;
 use sealdrive_core::storage::{Backend, DynBackend, StorageError, StorageResult};
 use sealdrive_core::{Credential, Id, LockedVault, Vault, VaultOptions};
@@ -25,11 +26,12 @@ extern "C" {
     #[wasm_bindgen(js_namespace = performance, js_name = now)]
     fn performance_now() -> f64;
 
-    /// `{ get(name), getRange(name, offset, len), head(name), list(prefix) }`,
-    /// every method returning a Promise. Errors are objects with a `code` property.
+    /// `{ get(name, maxLength), getRange(name, offset, len), head(name), list(prefix) }`,
+    /// every method returning a Promise. Errors are objects with a `code` property. `get` fails with `TooLarge` when the
+    /// object is longer than `maxLength`, without reading the rest.
     pub type JsBackend;
     #[wasm_bindgen(method, js_name = get)]
-    fn js_get(this: &JsBackend, name: &str) -> Promise;
+    fn js_get(this: &JsBackend, name: &str, max_length: f64) -> Promise;
     #[wasm_bindgen(method, js_name = getRange)]
     fn js_get_range(this: &JsBackend, name: &str, offset: f64, len: f64) -> Promise;
     #[wasm_bindgen(method, js_name = head)]
@@ -56,6 +58,7 @@ fn js_storage_error(name: &str, e: &JsValue) -> StorageError {
         "PermissionDenied" => StorageError::PermissionDenied(msg),
         "InvalidName" => StorageError::InvalidName(name.to_string()),
         "Unavailable" => StorageError::Unavailable(msg),
+        "TooLarge" => StorageError::TooLarge(name.to_string()),
         _ => StorageError::Io(msg),
     }
 }
@@ -74,7 +77,7 @@ impl Backend for WasmBackend {
         Err(read_only())
     }
     async fn get(&self, name: &str) -> StorageResult<Vec<u8>> {
-        let v = JsFuture::from(self.0.js_get(name)).await.map_err(|e| js_storage_error(name, &e))?;
+        let v = JsFuture::from(self.0.js_get(name, to_js_number(max_object_len(name)))).await.map_err(|e| js_storage_error(name, &e))?;
         Ok(Uint8Array::new(&v).to_vec())
     }
     async fn get_range(&self, name: &str, offset: u64, len: u64) -> StorageResult<Vec<u8>> {

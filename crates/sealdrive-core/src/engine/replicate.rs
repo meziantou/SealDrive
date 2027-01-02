@@ -22,7 +22,7 @@ use crate::format::{PREFIX_CHECKPOINTS, PREFIX_LOGS, PREFIX_PACKS, checkpoint_na
 use crate::ids::{ChunkId, Id};
 use crate::localstore::LocalStore;
 use crate::state::{Attrs, ChunkRef, Content, Lifecycle, LocEntry, Op, State, TrashInfo, VersionRecord};
-use crate::storage::{Backend, FileLock, LOCK_DOWNLOAD, LOCK_LISTING, LOCK_SYNC, Listing, ReplicaBackend, StorageError};
+use crate::storage::{Backend, FileLock, LOCK_DOWNLOAD, LOCK_LISTING, LOCK_SYNC, Listing, ReplicaBackend, StorageError, check_len};
 use crate::view::View;
 
 /// Packs of a save that was never finished are dropped after this time. An upload can last for days.
@@ -204,7 +204,8 @@ impl Vault {
         drop(st);
         let local = r.pack_sizes(&l)?;
         for (name, size) in l.objects.iter().filter(|(n, _)| n.starts_with(PREFIX_PACKS)) {
-            if local.get(name).is_none_or(|s| s < size) {
+            // One that is too large is damaged: it is never copied.
+            if local.get(name).is_none_or(|s| s < size) && check_len(name, *size).is_ok() {
                 s.missing_bytes = s.missing_bytes.saturating_add(*size);
                 s.missing_objects = s.missing_objects.saturating_add(1);
             }
@@ -301,7 +302,7 @@ impl Vault {
         packs.sort_by_key(|(n, _)| !id_from_name(n).is_some_and(|id| index.contains(&id)));
         let mut done = 0_u64;
         for (name, size) in packs {
-            if r.has(name, size)? {
+            if check_len(name, size).is_err() || r.has(name, size)? {
                 continue;
             }
             if done >= budget {
@@ -387,7 +388,7 @@ impl Vault {
             Err(_) => None,
         };
         let remote = match r.remote().get(name).await {
-            Err(StorageError::NotFound(_)) => return Ok(Repair::Impossible),
+            Err(StorageError::NotFound(_) | StorageError::TooLarge(_)) => return Ok(Repair::Impossible),
             data => data?,
         };
         if self.is_intact(name, &remote) {

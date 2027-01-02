@@ -33,7 +33,7 @@ impl StoredMarker {
     pub(crate) fn from_read(result: StorageResult<Vec<u8>>) -> Result<Self> {
         match result.map(|bytes| Marker::parse(&bytes)) {
             Ok(Ok(marker)) => Ok(Self::Valid(marker)),
-            Ok(Err(Error::Format(_))) | Err(StorageError::Io(_)) => Ok(Self::Damaged),
+            Ok(Err(Error::Format(_))) | Err(StorageError::Io(_) | StorageError::TooLarge(_)) => Ok(Self::Damaged),
             Ok(Err(e)) => Err(e),
             Err(StorageError::NotFound(_)) => Ok(Self::Missing),
             Err(e) => Err(e.into()),

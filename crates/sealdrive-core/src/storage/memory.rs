@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
 
-use super::{Backend, StorageError, StorageResult, validate_name};
+use super::{Backend, StorageError, StorageResult, check_len, validate_name};
 
 /// In-memory backend. Shared between clients (via `Arc`) to simulate a strongly consistent store.
 #[derive(Default)]
@@ -72,7 +72,9 @@ impl Backend for MemoryBackend {
 
     async fn get(&self, name: &str) -> StorageResult<Vec<u8>> {
         self.gets.fetch_add(1, Ordering::Relaxed);
-        self.objects.lock().get(name).map(|v| (**v).clone()).ok_or_else(|| StorageError::NotFound(name.to_string()))
+        let data = self.objects.lock().get(name).cloned().ok_or_else(|| StorageError::NotFound(name.to_string()))?;
+        check_len(name, data.len() as u64)?;
+        Ok((*data).clone())
     }
 
     async fn get_range(&self, name: &str, offset: u64, len: u64) -> StorageResult<Vec<u8>> {

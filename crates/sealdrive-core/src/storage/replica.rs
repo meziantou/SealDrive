@@ -22,7 +22,7 @@ use std::time::{Duration, SystemTime};
 use parking_lot::Mutex;
 
 use super::localfs::LEFTOVER_AGE;
-use super::{Backend, DynBackend, LocalFsBackend, StorageError, StorageResult, sync_dir, sync_file, validate_name};
+use super::{Backend, DynBackend, LocalFsBackend, StorageError, StorageResult, check_len, sync_dir, sync_file, validate_name};
 use crate::error::Result;
 use crate::format::keyslot::KeySlot;
 use crate::format::marker::{Marker, StoredMarker};
@@ -405,8 +405,13 @@ impl ReplicaBackend {
         if self.has(name, size)? || (self.is_pending(name) && self.local_size(name)?.is_some()) {
             return Ok(true);
         }
+        // Damaged in the storage. It stays in the listing, and a shorter copy from before is kept: it may be the good one.
+        if check_len(name, size).is_err() {
+            return Ok(true);
+        }
         let data = match self.remote.get(name).await {
             Ok(d) => d,
+            Err(StorageError::TooLarge(_)) => return Ok(true),
             Err(StorageError::NotFound(_)) => return Ok(false),
             Err(e) => return Err(e),
         };
@@ -433,7 +438,7 @@ impl ReplicaBackend {
     ///
     /// With `verify`, it is read back. The result is `false` if the storage did not keep it as it was sent.
     pub(crate) async fn upload(&self, name: &str, verify: bool) -> StorageResult<bool> {
-        let data = fs::read(self.path(name)).map_err(|e| io(&e, &self.path(name)))?;
+        let data = self.local.get_sync(name)?;
         // One from an earlier attempt is only compared: an object is never written over.
         let first = if verify && self.remote.head(name).await?.is_some() {
             Err(StorageError::AlreadyExists(name.to_string()))
@@ -442,8 +447,10 @@ impl ReplicaBackend {
         };
         let intact = match first {
             Err(StorageError::AlreadyExists(_)) => {
-                if self.remote.get(name).await? == data {
-                    return Ok(true);
+                match self.remote.get(name).await {
+                    Ok(stored) if stored == data => return Ok(true),
+                    Ok(_) | Err(StorageError::TooLarge(_)) => {}
+                    Err(e) => return Err(e),
                 }
                 self.remote.delete(name).await?;
                 self.send(name, data, verify).await?
@@ -565,7 +572,7 @@ impl ReplicaBackend {
     pub(crate) fn keep_keys(&self, objects: &mut BTreeMap<String, u64>) -> StorageResult<bool> {
         let usable = |(name, size): (&String, &u64)| {
             // Read from the copy, which has just downloaded it. The storage may have cut it short since then.
-            let slot = fs::read(self.path(name)).ok().filter(|b| b.len() as u64 <= *size).and_then(|b| KeySlot::parse(&b).ok());
+            let slot = self.local.get_sync(name).ok().filter(|b| b.len() as u64 <= *size).and_then(|b| KeySlot::parse(&b).ok());
             slot.is_some_and(|s| Some(s.header.slot_id) == id_from_name(name))
         };
         if objects.iter().filter(|(n, _)| n.starts_with(PREFIX_KEYS)).any(usable) {
@@ -648,7 +655,14 @@ impl Backend for ReplicaBackend {
 
     async fn get(&self, name: &str) -> StorageResult<Vec<u8>> {
         match self.local.get(name).await {
-            Err(StorageError::NotFound(_)) if self.listing()?.objects.contains_key(name) => self.remote.get(name).await.map_err(|e| Self::not_copied(name, e)),
+            Err(StorageError::NotFound(_)) => match self.listing()?.objects.get(name) {
+                Some(size) => {
+                    // Known to be damaged, also when the storage can't be reached.
+                    check_len(name, *size)?;
+                    self.remote.get(name).await.map_err(|e| Self::not_copied(name, e))
+                }
+                None => Err(StorageError::NotFound(name.to_string())),
+            },
             r => r,
         }
     }

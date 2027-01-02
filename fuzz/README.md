@@ -23,7 +23,7 @@ fixed. `corpus/` keeps the inputs found so far, so later runs start from there (
 
 | Target | What it checks |
 |---|---|
-| `object_parsing` | Everything read from storage before authentication (object headers, packs, logs, checkpoints, the vault marker, public labels, key slots, recovery phrases): never a panic, and random bytes never authenticate. |
+| `object_parsing` | Everything read from storage before authentication (object headers, packs, logs, checkpoints, the vault marker, public labels, key slots, recovery phrases): never a panic, random bytes never authenticate, and no accepted Argon2id parameters cost more than the limit. |
 | `decoders` | Decoders that run after authentication (blobs, log segments, checkpoints, index pages, pack directories, chunk lists, index records), whose input comes from a device that may be buggy or compromised. |
 | `merge` | Operations from several devices: the state and the view never panic, and the view is the same whatever order the operations arrive in. |
 | `chunker` | Content-defined chunking: chunks rebuild the input, respect the size bounds, and do not depend on how the input is split into writes. |
