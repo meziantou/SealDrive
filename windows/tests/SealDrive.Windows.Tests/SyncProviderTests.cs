@@ -1137,6 +1137,78 @@ public sealed class SyncProviderTests : IAsyncLifetime
         await Assert.ThrowsAnyAsync<IOException>(() => File.ReadAllTextAsync(path, Ct));
     }
 
+    /// <summary>Windows closes the file of an exclusive handle when another program (an antivirus, the indexer) opens it.</summary>
+    [Fact]
+    public async Task A_file_opened_by_another_program_while_its_copy_is_removed_is_left_to_it()
+    {
+        await RemoteWriteAsync("", "a.txt", "content"u8.ToArray());
+        await _provider.StartAsync();
+        var path = Path.Combine(_root, "a.txt");
+        Assert.Equal("content", await File.ReadAllTextAsync(path, Ct));
+
+        using (var h = CloudFilesApi.TryOpenExclusive(path))
+        {
+            Assert.NotNull(h);
+            await using var other = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            Assert.Null(CloudFilesApi.Dehydrate(h, path));
+            Assert.False(CloudFilesApi.SetInSyncIfDehydrated(h, path));
+        }
+
+        Assert.Equal(7, CloudFilesApi.LocalContentSize(path));
+        using (var h = CloudFilesApi.TryOpenExclusive(path))
+        {
+            Assert.NotNull(h);
+            Assert.True(CloudFilesApi.Dehydrate(h, path));
+        }
+
+        Assert.Equal(0, CloudFilesApi.LocalContentSize(path));
+    }
+
+    /// <summary>Same as above, at any moment of the removal.</summary>
+    [Fact]
+    public async Task Removing_a_copy_never_fails_when_another_program_keeps_opening_the_file()
+    {
+        await RemoteWriteAsync("", "a.txt", "content"u8.ToArray());
+        await _provider.StartAsync();
+        var path = Path.Combine(_root, "a.txt");
+        Assert.Equal("content", await File.ReadAllTextAsync(path, Ct));
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var other = Task.Run(
+            () =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    try
+                    {
+                        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    }
+                    catch (IOException)
+                    {
+                    }
+                }
+            },
+            Ct);
+        try
+        {
+            for (var i = 0; i < 500; i++)
+            {
+                using var h = CloudFilesApi.TryOpenExclusive(path);
+                if (h is not null)
+                {
+                    Assert.NotEqual(false, CloudFilesApi.Dehydrate(h, path));
+                }
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await other;
+        }
+
+        Assert.Empty(Diagnostics());
+    }
+
     [Fact]
     public async Task Paths_longer_than_260_characters_work()
     {
