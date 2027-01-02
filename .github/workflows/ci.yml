@@ -84,12 +84,12 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       # .NET 11 for the server, and the .NET 10 runtime for the tests of the Windows app.
       - name: Install .NET
         uses: actions/setup-dotnet@v6.1.0
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
           global-json-file: server/global.json
       - name: Install the packages of the web app and the browser of its tests
         working-directory: web
@@ -135,7 +135,7 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - name: Install .NET
         uses: actions/setup-dotnet@v6.1.0
         with:
@@ -219,7 +219,7 @@ jobs:
       - name: Install .NET
         uses: actions/setup-dotnet@v6.1.0
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
       - name: Test
         shell: pwsh
         working-directory: windows
