@@ -32,9 +32,9 @@ zstd = { version = "0.13.6", default-features = false, optional = true }
 [dev-dependencies]
 # The crate's own tests turn on the test-only features below.
 sealdrive-core = { path = ".", features = ["deterministic-random", "insecure-tests"] }
-proptest = { version = "1.12.0", default-features = false, features = ["std"] }
-tempfile = "3.27.0"
-tokio = { version = "1.54.2", features = ["macros", "net", "io-util", "rt-multi-thread", "time"] }
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+tempfile = "=3.27.0"
+tokio = { version = "=1.54.2", features = ["macros", "net", "io-util", "rt-multi-thread", "time"] }
 
 [features]
 # Compresses with the reference C library, which has compression levels. Without it (browser, Miri), `ruzstd` compresses

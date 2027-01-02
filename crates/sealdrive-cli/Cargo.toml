@@ -23,8 +23,8 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "signal"]
 [dev-dependencies]
 # The program that the tests run accepts the shortcuts of the tests.
 sealdrive-core = { path = "../sealdrive-core", features = ["insecure-tests"] }
-serde_json = "1.0.157"
-tempfile = "3.27.0"
+serde_json = "=1.0.157"
+tempfile = "=3.27.0"
 
 [lints]
 workspace = true
