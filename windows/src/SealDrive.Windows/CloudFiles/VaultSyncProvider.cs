@@ -1425,11 +1425,7 @@ public sealed class VaultSyncProvider : IAsyncDisposable
             {
                 using var writable = MakeWritable(path);
                 using var h = CloudFilesApi.TryOpenExclusive(path);
-                if (h is not null)
-                {
-                    CloudFilesApi.SetInSyncIfDehydrated(h, path);
-                }
-                else
+                if (h is null || !CloudFilesApi.SetInSyncIfDehydrated(h, path))
                 {
                     _incomplete = true; // nothing tells when the application closes it
                 }
@@ -1528,18 +1524,17 @@ public sealed class VaultSyncProvider : IAsyncDisposable
         using var writable = MakeWritable(path);
         // Exclusive: an application that has the file open keeps its copy until it closes it (next cycle).
         using var h = CloudFilesApi.TryOpenExclusive(path);
-        if (h is null)
+        if (h is null || !CloudFilesApi.TryUpdate(
+            h,
+            new PlaceholderIdentity(r.Id, r.Version ?? ""),
+            Metadata(r),
+            CF_UPDATE_FLAGS.CF_UPDATE_FLAG_DEHYDRATE | CF_UPDATE_FLAGS.CF_UPDATE_FLAG_MARK_IN_SYNC | (CloudFilesApi.IsDehydrated(File.GetAttributes(path)) ? 0 : CF_UPDATE_FLAGS.CF_UPDATE_FLAG_VERIFY_IN_SYNC),
+            path))
         {
             _scans.LocalChanged();
             return false;
         }
 
-        CloudFilesApi.Update(
-            h,
-            new PlaceholderIdentity(r.Id, r.Version ?? ""),
-            Metadata(r),
-            CF_UPDATE_FLAGS.CF_UPDATE_FLAG_DEHYDRATE | CF_UPDATE_FLAGS.CF_UPDATE_FLAG_MARK_IN_SYNC | (CloudFilesApi.IsDehydrated(File.GetAttributes(path)) ? 0 : CF_UPDATE_FLAGS.CF_UPDATE_FLAG_VERIFY_IN_SYNC),
-            path);
         return true;
     }
 
@@ -1893,13 +1888,13 @@ public sealed class VaultSyncProvider : IAsyncDisposable
 
             log?.Invoke($"dehydrate {path}");
             using var writable = MakeWritable(path);
-            using var h = CloudFilesApi.TryOpenExclusive(path);
-            if (h is null)
+            var removed = TryDehydrate(path);
+            if (removed is null)
             {
                 report($"kept the local copy of {PlaceholderId(path)}: it is open in an application");
                 kept.Add(new KeptFile(path, InVault: true));
             }
-            else if (!CloudFilesApi.Dehydrate(h, path))
+            else if (removed is false)
             {
                 report($"kept the local copy of {PlaceholderId(path)}: it was just changed");
                 kept.Add(new KeptFile(path, InVault: false));
@@ -1909,6 +1904,39 @@ public sealed class VaultSyncProvider : IAsyncDisposable
         {
             report($"remove local copy of {PlaceholderId(path)}: {LogText.Describe(ex)}");
             kept.Add(new KeptFile(path, InVault: true));
+        }
+    }
+
+    /// <summary>
+    /// Removes the content of a file from the disk. A program that opens it at that moment (often an antivirus or the search
+    /// indexer, for an instant) gets it first, so it is tried again for a short time.
+    /// </summary>
+    /// <returns>False if the file holds changes that were not uploaded, null if it is open in a program.</returns>
+    private static bool? TryDehydrate(string path)
+    {
+        const int Attempts = 10;
+        for (var attempt = 1; ; attempt++)
+        {
+            using (var h = CloudFilesApi.TryOpenExclusive(path))
+            {
+                // Open before the first attempt: an application has it, and can keep it for hours.
+                if (h is null && attempt == 1)
+                {
+                    return null;
+                }
+
+                if (h is not null && CloudFilesApi.Dehydrate(h, path) is { } removed)
+                {
+                    return removed;
+                }
+            }
+
+            if (attempt == Attempts)
+            {
+                return null;
+            }
+
+            Thread.Sleep(50);
         }
     }
 

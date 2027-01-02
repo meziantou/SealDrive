@@ -486,6 +486,10 @@ internal static unsafe class CloudFilesApi
     /// Opens a placeholder exclusively (fails while another program has it open), for changes that must not race with
     /// an application: replacing its content with a newer version, removing its local copy.
     /// </summary>
+    /// <remarks>
+    /// A program that opens the file later is not refused: Windows closes the file of this handle to let it in, and the
+    /// handle is of no use anymore.
+    /// </remarks>
     public static CfCloseHandleSafeHandle? TryOpenExclusive(string path)
     {
         var hr = PInvoke.CfOpenFileWithOplock(Native(path), CF_OPEN_FILE_FLAGS.CF_OPEN_FILE_FLAG_EXCLUSIVE | CF_OPEN_FILE_FLAGS.CF_OPEN_FILE_FLAG_WRITE_ACCESS, out var h);
@@ -500,9 +504,10 @@ internal static unsafe class CloudFilesApi
 
     /// <summary>
     /// Removes the content of an open placeholder from the disk, also of one marked "Always keep on this device" (Windows
-    /// refuses while it is). Returns false if it holds changes that were not uploaded.
+    /// refuses while it is).
     /// </summary>
-    public static bool Dehydrate(SafeHandle protectedHandle, string what) => WithFile(protectedHandle, file =>
+    /// <returns>False if it holds changes that were not uploaded, null if another program opened it meanwhile.</returns>
+    public static bool? Dehydrate(SafeHandle protectedHandle, string what) => WithFile(protectedHandle, file =>
     {
         if (IsDehydrated(File.GetAttributes(file)))
         {
@@ -524,8 +529,17 @@ internal static unsafe class CloudFilesApi
         return true;
     });
 
+    /// <summary>Changes an open placeholder, as <see cref="Update"/> does.</summary>
+    /// <returns>False if another program opened it meanwhile: it was not changed.</returns>
+    public static bool TryUpdate(SafeHandle protectedHandle, PlaceholderIdentity identity, CF_FS_METADATA? metadata, CF_UPDATE_FLAGS flags, string what) => WithFile(protectedHandle, file =>
+    {
+        Update(file, identity, metadata, flags, what);
+        return true;
+    }) is not null;
+
     /// <summary>Marks a file "in sync" if its content is not (all) on this PC: there is nothing to upload from it.</summary>
-    public static void SetInSyncIfDehydrated(SafeHandle protectedHandle, string what) => WithFile(protectedHandle, file =>
+    /// <returns>False if another program opened it meanwhile: it was not checked.</returns>
+    public static bool SetInSyncIfDehydrated(SafeHandle protectedHandle, string what) => WithFile(protectedHandle, file =>
     {
         if (IsDehydrated(File.GetAttributes(file)))
         {
@@ -533,23 +547,40 @@ internal static unsafe class CloudFilesApi
         }
 
         return true;
-    });
+    }) is not null;
 
     /// <summary>Whether the content of a file is not (all) on this PC (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS).</summary>
     public static bool IsDehydrated(FileAttributes attributes) => attributes.HasFlag((FileAttributes)0x400000);
 
-    /// <summary>Uses the file of a handle returned by <see cref="TryOpenExclusive"/>.</summary>
-    private static bool WithFile(SafeHandle protectedHandle, Func<SafeFileHandle, bool> action)
+    /// <summary>
+    /// Uses the file of a handle returned by <see cref="TryOpenExclusive"/>. It stays open during <paramref name="action"/>:
+    /// without the reference, Windows closes it as soon as another program opens the file, and its number can then be that
+    /// of another file. The other program waits meanwhile, so the action must be short.
+    /// </summary>
+    /// <returns>Null, without calling <paramref name="action"/>, if another program opened the file since.</returns>
+    private static bool? WithFile(SafeHandle protectedHandle, Func<SafeFileHandle, bool> action)
     {
         var added = false;
+        var referenced = false;
         protectedHandle.DangerousAddRef(ref added);
         try
         {
+            referenced = PInvoke.CfReferenceProtectedHandle((HANDLE)protectedHandle.DangerousGetHandle());
+            if (!referenced)
+            {
+                return null;
+            }
+
             using var file = new SafeFileHandle(PInvoke.CfGetWin32HandleFromProtectedHandle((HANDLE)protectedHandle.DangerousGetHandle()), ownsHandle: false);
             return action(file);
         }
         finally
         {
+            if (referenced)
+            {
+                PInvoke.CfReleaseProtectedHandle((HANDLE)protectedHandle.DangerousGetHandle());
+            }
+
             if (added)
             {
                 protectedHandle.DangerousRelease();
